@@ -1,7 +1,7 @@
 // Frontend configuration. No secrets belong here: this file is public on GitHub Pages.
 export const CONFIG = {
   // Apps Script web app URL (Deploy > Manage deployments > Web app URL). Leave empty for demo mode.
-  API_URL: '',
+  API_URL: 'https://script.google.com/macros/s/AKfycbyzjPAsN5iv3QSP_dwVe_aeGHIQu8VEGWi-mm0gWI9_CrXfOzPf2LocVHW847AUxId2/exec',
   // OAuth 2.0 Web client ID for "Sign in with Google" (Google Cloud console > Credentials).
   GOOGLE_CLIENT_ID: '560389458832-9kp05uko6k3a1265mq1r908mc0j5oh65.apps.googleusercontent.com',
   REQUEST_TIMEOUT_MS: 30000,
