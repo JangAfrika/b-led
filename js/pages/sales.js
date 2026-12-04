@@ -1,7 +1,7 @@
 import { boot } from '../layout.js';
 import { h, icon, mount, card, tabs, combobox, dataTable, dateFilter, selectFilter, field, readForm, submit, toast, modal, spinner, alertBox, errorText, badge, confirmDialog, emptyState } from '../ui.js';
 import { call, ApiError } from '../api.js';
-import { money, parseMoney, moneyInputValue, num, fmtDateTime, METHOD_LABEL, debounce, uuid } from '../utilities.js';
+import { money, parseMoney, moneyInputValue, num, fmtDateTime, METHOD_LABEL, debounce, uuid, codeKey } from '../utilities.js';
 import { can } from '../permissions.js';
 import { EMBEDDED } from '../config.js';
 import { receiptNode, printReceipt, invoiceNode, printInvoice } from '../../components/receipt.js';
@@ -47,7 +47,7 @@ function pos(me) {
   search.input.addEventListener('keydown', async (e) => {
     if (e.key !== 'Enter') return;
     const code = search.input.value.trim();
-    if (!/^[A-Za-z0-9._\/-]{3,}$/.test(code)) return;
+    if (code.length < 3) return;   // exact barcode / QR / item code first; otherwise the search list opens to pick from
     e.preventDefault(); e.stopImmediatePropagation();
     const r = await call('products.list', { code, status: 'Active', pageSize: 1 });
     if (r.items.length) { add(r.items[0]); search.input.value = ''; }
@@ -73,7 +73,7 @@ function pos(me) {
     const m = new Map();
     for (let page = 1; page <= 20; page++) {
       const r = await call('products.list', { status: 'Active', pageSize: 500, page });
-      r.items.forEach(p => { if (p.Barcode) m.set(String(p.Barcode).trim(), p); if (p.SKU) m.set(String(p.SKU).trim().toLowerCase(), p); });
+      r.items.forEach(p => { if (p.SKU) m.set(codeKey(p.SKU), p); if (p.Barcode) m.set(codeKey(p.Barcode), p); });
       if (page * r.pageSize >= r.total) break;
     }
     codes = m;
@@ -81,7 +81,7 @@ function pos(me) {
   async function onScan(raw) {
     const code = String(raw || '').trim();
     if (!code || !fresh(code)) return;
-    let p = codes && (codes.get(code) || codes.get(code.toLowerCase()));
+    let p = codes && codes.get(codeKey(code));
     if (!p || !(p.OnHand > 0)) { try { p = (await call('products.list', { code, status: 'Active', pageSize: 1 })).items[0]; } catch { p = null; } }
     if (!p) { beep(false); sayCam(`Code ${code} is not linked to any product. Search by name instead.`, 'bad'); return; }
     if (!(p.SellingPrice > 0)) { beep(false); sayCam(`${p.ProductName} has no selling price yet. It cannot be sold.`, 'bad'); return; }

@@ -2,6 +2,7 @@ import { boot } from '../layout.js';
 import { h, icon, mount, card, tabs, dataTable, selectFilter, field, readForm, submit, modal, alertBox, errorText, badge } from '../ui.js';
 import { call } from '../api.js';
 import { money, num, pct } from '../utilities.js';
+import { startCamera, cameraError, beep } from '../../components/scanner.js';
 import { can } from '../permissions.js';
 import { pageHeader } from '../layout.js';
 
@@ -49,7 +50,7 @@ function editProduct(ctx, p, table) {
       field({ label: 'Product name', name: 'productName', required: true, value: p?.ProductName, col: 'col-md-8', max: 120 }),
       field({ label: 'Category', name: 'categoryId', type: 'select', required: true, value: p?.CategoryID, col: 'col-md-4', options: cats.map(c => ({ value: c.CategoryID, label: c.CategoryName })) }),
       field({ label: 'SKU', name: 'sku', required: true, value: p?.SKU, col: 'col-md-4', help: 'Letters, numbers, dashes.', max: 40 }),
-      field({ label: 'Barcode', name: 'barcode', value: p?.Barcode, col: 'col-md-4', max: 40 }),
+      barcodeField(p),
       field({ label: 'Unit', name: 'unit', value: p?.Unit || 'pcs', col: 'col-md-4', max: 20 })),
     sec('LED details',
       field({ label: 'Wattage', name: 'wattage', value: p?.Wattage, col: 'col-6 col-md-3', placeholder: '9W', max: 20 }),
@@ -68,6 +69,8 @@ function editProduct(ctx, p, table) {
       !isNew ? field({ label: 'Status', name: 'status', type: 'select', placeholder: false, value: p.Status, col: 'col-md-4', options: [{ value: 'Active', label: 'Active (can be sold)' }, { value: 'Inactive', label: 'Inactive (hidden from sale)' }, { value: 'Archived', label: 'Archived' }] }) : null));
   const err = h('div');
   const btn = h('button', { class: 'btn btn-primary', type: 'button' }, isNew ? 'Register product' : 'Save changes');
+  // A handheld scanner presses Enter after the code: stay in the form instead of doing anything else.
+  f.querySelector('[name=barcode]').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
   const m = modal({ title: isNew ? 'Register a product' : 'Edit ' + p.ProductName, body: h('div', null, f, err), footer: [h('button', { class: 'btn btn-outline-secondary', 'data-bs-dismiss': 'modal' }, 'Cancel'), btn], size: 'modal-lg', static: true });
   btn.addEventListener('click', async () => {
     mount(err, null);
@@ -77,6 +80,39 @@ function editProduct(ctx, p, table) {
     const r = await submit(btn, isNew ? 'products.create' : 'products.update', values, { success: isNew ? 'Product registered.' : 'Product saved.', onError: e => mount(err, alertBox(errorText(e))) });
     if (r) { m.close(); (table || ctx.table)?.refresh(); }
   });
+}
+
+/**
+ * Barcode / QR box with a camera button, so the code on the box can be read with the phone instead of typed. The text
+ * read is saved exactly; scanning the same code at a sale then finds this product.
+ */
+function barcodeField(p) {
+  const wrap = field({ label: 'Barcode or QR code', name: 'barcode', value: p?.Barcode, col: 'col-md-4', max: 200, help: 'Scan the code on the box (camera or handheld scanner), or type it.' });
+  const input = wrap.querySelector('input');
+  const camBtn = h('button', { type: 'button', class: 'btn btn-outline-primary', title: 'Read the code with the camera', 'aria-label': 'Read the code with the camera' }, icon('camera'));
+  const group = h('div', { class: 'input-group' });
+  input.replaceWith(group);
+  group.append(input, camBtn);
+  const video = h('video', { playsinline: true, muted: true, autoplay: true });
+  const note = h('div', { class: 'small mt-1' });
+  const box = h('div', { class: 'scan-camera', hidden: true }, video, h('div', { class: 'scan-frame', 'aria-hidden': 'true' }));
+  wrap.append(box, note);
+  let cam = null;
+  const stop = () => { if (cam) { try { cam.stop(); } catch { /* stopped */ } cam = null; } box.hidden = true; camBtn.replaceChildren(icon('camera')); };
+  camBtn.addEventListener('click', async () => {
+    if (cam || !box.hidden) { stop(); note.textContent = ''; return; }
+    box.hidden = false; camBtn.replaceChildren(icon('x-lg')); note.textContent = 'Hold the barcode or QR code inside the box…';
+    try {
+      cam = await startCamera(video, (code) => {
+        if (!cam) return;
+        input.value = String(code).replace(/\s+/g, ' ').trim().slice(0, 200);
+        beep(true); stop();
+        note.textContent = 'Code read. Save to link it to this product.';
+      });
+    } catch (e) { stop(); note.textContent = cameraError(e); }
+  });
+  const watch = setInterval(() => { if (!wrap.isConnected && wrap.dataset.shown) { stop(); clearInterval(watch); } else if (wrap.isConnected) wrap.dataset.shown = '1'; }, 1000);
+  return wrap;
 }
 
 function simpleList(title, rows, labelKey, action, field_, label) {

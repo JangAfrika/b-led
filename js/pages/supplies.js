@@ -1,7 +1,7 @@
 import { boot } from '../layout.js';
 import { h, icon, mount, card, dataTable, toast, selectFilter, field, readForm, submit, modal, spinner, alertBox, errorText, badge, confirmDialog, emptyState } from '../ui.js';
 import { call } from '../api.js';
-import { money, num, fmtDate, fmtDateTime, parseMoney } from '../utilities.js';
+import { money, num, fmtDate, fmtDateTime, parseMoney, codeKey } from '../utilities.js';
 import { can } from '../permissions.js';
 import { productPicker } from './inventory.js';
 import { importSupplies } from '../../components/supply-import.js';
@@ -149,7 +149,7 @@ async function openPurchase(ctx, id, table, receive = false) {
     const scanMsg = h('div', { class: 'scan-msg', 'aria-live': 'polite' });
     const progress = h('div', { class: 'small fw-semibold' });
     const asDamaged = h('input', { class: 'form-check-input', type: 'checkbox', id: 'scanDmg' });
-    const norm = (x) => String(x || '').trim().toUpperCase();
+    const norm = (x) => codeKey(x);
     const showProgress = () => {
       const want = rows.filter(r => !r.i.CostPending).reduce((a, r) => a + r.i.OutstandingQuantity, 0);
       const got = rows.reduce((a, r) => a + (Number(r.acc.value) || 0) + (Number(r.dmg.value) || 0), 0);
@@ -165,7 +165,7 @@ async function openPurchase(ctx, id, table, receive = false) {
         beep(false);
         if (done) { say(`${done.ProductName}: everything on this invoice was already received.`, 'danger'); return; }
         const candidates = rows.filter(x => !x.i.Barcode);
-        if (!can(ctx.me, 'products.manage') || !candidates.length || !/^[A-Za-z0-9-]{1,40}$/.test(code)) { say(`${code} is not on this invoice. Put the item aside and check it with the supplier.`, 'danger'); return; }
+        if (!can(ctx.me, 'products.manage') || !candidates.length || code.length > 200) { say(`${code} is not on this invoice. Put the item aside and check it with the supplier.`, 'danger'); return; }
         // A new barcode (for example on products imported with only an item code): let the user link it once.
         const pick = h('select', { class: 'form-select form-select-sm', 'aria-label': 'Product for this barcode' }, h('option', { value: '' }, 'Choose the product…'), candidates.map((x, k) => h('option', { value: String(k) }, `${x.i.ProductName} (${x.i.SKU})`)));
         const link = h('button', { type: 'button', class: 'btn btn-sm btn-primary' }, 'Save barcode and count');
