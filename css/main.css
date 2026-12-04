@@ -134,7 +134,11 @@ tr.clickable { cursor: pointer; }
 .quick-item { text-align: left; border: 1px solid var(--bled-border); background: var(--bled-surface); color: var(--bled-text); border-radius: 10px; padding: .65rem .75rem; min-height: 76px; }
 .quick-item:hover { border-color: var(--bled-blue); }
 .quick-item .price { font-weight: 600; font-variant-numeric: tabular-nums; }
-.quick-item.out { opacity: .55; }
+.quick-item.out { background: var(--bled-bg, #f6f7f9); cursor: not-allowed; }
+.quick-item.out .fw-semibold, .quick-item.out .price { color: var(--bled-muted); }
+.stock-left { font-weight: 700; font-variant-numeric: tabular-nums; }
+.stock-left.in { color: #138a4b; }
+.stock-left.out { color: #d42a3a; }
 .sticky-panel { position: sticky; top: 80px; }
 
 /* ---------- receipt (screen preview) */
@@ -244,3 +248,11 @@ h2, .h2 { font-size: 1.3rem; } h3, .h3 { font-size: 1.12rem; } .h5, h5 { font-si
 .scan-msg { margin-top: .4rem; }
 @keyframes scanhit { from { background: rgba(26, 158, 91, .28); } to { background: transparent; } }
 tr.scan-hit > td { animation: scanhit 1.2s ease-out; }
+/* camera scanning on the sale screen */
+.pos-cam-btn { min-height: 48px; font-weight: 600; }
+.pos-cam .scan-camera { max-width: 480px; margin: 0 auto; }
+.pos-cam .scan-frame { inset: 22% 10%; }
+.pos-cam-tools { position: absolute; top: .5rem; right: .5rem; display: flex; gap: .4rem; }
+.pos-cam-status { margin-top: .5rem; padding: .45rem .6rem; border-radius: .4rem; background: var(--bs-light, #f4f6f9); font-size: .9rem; }
+.pos-cam-status.ok { background: rgba(26, 158, 91, .14); color: #12643b; font-weight: 600; }
+.pos-cam-status.bad { background: rgba(220, 53, 69, .12); color: #a11d2b; font-weight: 600; }
