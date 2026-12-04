@@ -123,6 +123,7 @@ var __MOCK = (function () {
       for (var j = 0; j < this.nc; j++) {
         var v = values[i][j];
         if (typeof v === 'string' && v.charAt(0) === "'") v = v.slice(1); // Sheets hides the literal-text prefix
+        else if (typeof v === 'string' && /^\d{1,300}$/.test(v)) v = Number(v); // and turns plain digit text into a number
         this.s.data[rowIdx][this.c - 1 + j] = v;
       }
     }
@@ -1085,6 +1086,7 @@ var DB = {
     if (typeof v === 'object') v = JSON.stringify(v);
     v = String(v);
     if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;
+    else if (/^\d+$/.test(v)) v = "'" + v;   // keep digit-only text (barcodes, phone numbers) as text: no lost leading zeros or rounding
     return v;
   },
 
@@ -2217,7 +2219,7 @@ function productsList(ctx, data) {
   var rows = DB.all('PRODUCTS').filter(function (p) {
     if (data.status ? p.Status !== data.status : p.Status === 'Archived') return false;
     if (data.categoryId && p.CategoryID !== data.categoryId) return false;
-    if (data.code) return p.SKU.toLowerCase() === String(data.code).toLowerCase() || (p.Barcode && p.Barcode === String(data.code));
+    if (data.code) { var k = U.codeKey(data.code); return U.codeKey(p.SKU) === k || (p.Barcode !== '' && U.codeKey(p.Barcode) === k); }
     return U.textMatch(p, data.q, ['ProductName', 'SKU', 'Barcode', 'Brand', 'Model']);
   }).map(function (p) {
     var o = U.clean(p);
@@ -2241,7 +2243,7 @@ function readProductFields(data, existing) {
   if (!existing || data.productName !== undefined) o.ProductName = V.str(data, 'productName', { required: true, max: 120, label: 'Product name' });
   if (!existing || data.categoryId !== undefined) o.CategoryID = V.ref(data, 'categoryId', 'CATEGORIES', { required: true, active: true, label: 'Category' });
   if (!existing || data.sku !== undefined) o.SKU = V.str(data, 'sku', { required: true, max: 40, pattern: /^[A-Za-z0-9._\/-]+$/, label: 'SKU' }).toUpperCase();
-  if (!existing || data.barcode !== undefined) o.Barcode = V.str(data, 'barcode', { max: 40, pattern: /^[A-Za-z0-9-]+$/, label: 'Barcode' });
+  if (!existing || data.barcode !== undefined) o.Barcode = V.str(data, 'barcode', { max: 200, label: 'Barcode or QR code' }).replace(/\s+/g, ' ');   // v1.6.1: any QR text, up to 200 characters
   Object.keys(PRODUCT_TEXT_FIELDS).forEach(function (f) {
     var key = f.charAt(0).toLowerCase() + f.slice(1);
     if (!existing || data[key] !== undefined) o[f] = V.str(data, key, { max: PRODUCT_TEXT_FIELDS[f], label: f });
@@ -2253,7 +2255,11 @@ function readProductFields(data, existing) {
   if (!o.Unit && !existing) o.Unit = 'pcs';
   var id = existing ? existing.ProductID : null;
   if (o.SKU && DB.first('PRODUCTS', function (p) { return p.SKU === o.SKU && p.ProductID !== id; })) fail('CONFLICT', 'Another product already uses SKU ' + o.SKU + '.');
-  if (o.Barcode && DB.first('PRODUCTS', function (p) { return p.Barcode === o.Barcode && p.ProductID !== id; })) fail('CONFLICT', 'Another product already uses this barcode.');
+  if (o.Barcode) {
+    var bk = U.codeKey(o.Barcode);
+    var other = DB.first('PRODUCTS', function (p) { return p.ProductID !== id && ((p.Barcode !== '' && U.codeKey(p.Barcode) === bk) || U.codeKey(p.SKU) === bk); });
+    if (other) fail('CONFLICT', 'This code is already used by ' + other.ProductName + ' (' + other.SKU + ').');
+  }
   return o;
 }
 
@@ -3857,7 +3863,7 @@ function planSupplyImport(ctx, data) {
     takenSku[p.SKU] = true;
     if (p.Status === 'Archived') return;
     productsBySku[p.SKU] = p;
-    if (p.Barcode) productsByBarcode[p.Barcode] = p;
+    if (p.Barcode) productsByBarcode[U.codeKey(p.Barcode)] = p;
     var k = p.ProductName.toLowerCase();
     productsByName[k] = productsByName[k] === undefined ? p : false;   // false = name not unique
   });
@@ -3906,7 +3912,7 @@ function planSupplyImport(ctx, data) {
     if (cost === undefined) cost = 0;   // not known yet: entered later with "Enter costs" on the purchase
     // Product: by SKU, then barcode, then exact name
     var sku = r.sku ? String(r.sku).toUpperCase() : '';
-    var prod = (sku && (productsBySku[sku] || newProductsBySku[sku])) || (r.barcode && productsByBarcode[r.barcode]) || null;
+    var prod = (sku && (productsBySku[sku] || newProductsBySku[sku])) || (r.barcode && productsByBarcode[U.codeKey(r.barcode)]) || null;
     var nameKey = (r.productName || '').toLowerCase();
     if (!prod && !sku && nameKey) {
       if (productsByName[nameKey] === false) { err(rowNo, 'More than one product is called "' + r.productName + '". Add the SKU to this line.'); return; }
@@ -3923,7 +3929,7 @@ function planSupplyImport(ctx, data) {
       if (price === null) { err(rowNo, 'Selling price "' + r.sellingPrice + '" is not an amount.'); return; }
       price = price || 0;   // no price yet: it cannot be sold until a price is approved on the Pricing page
       if (sku && !/^[A-Za-z0-9._\/-]{1,40}$/.test(sku)) { err(rowNo, 'SKU "' + sku + '" may only contain letters, numbers, dots, dashes and slashes.'); return; }
-      if (r.barcode && !/^[A-Za-z0-9-]{1,40}$/.test(r.barcode)) { err(rowNo, 'Barcode "' + r.barcode + '" may only contain letters, numbers and dashes.'); return; }
+      if (r.barcode && r.barcode.length > 200) { err(rowNo, 'Barcode "' + r.barcode.slice(0, 30) + '…" is longer than 200 characters.'); return; }
       if (sku && takenSku[sku]) { err(rowNo, 'SKU ' + sku + ' is used by an archived product. Use another SKU.'); return; }
       var catName = (r.category || 'General').slice(0, 60), catKey = catName.toLowerCase();
       if (!categoriesByName[catKey] && !newCategories[catKey]) newCategories[catKey] = { categoryName: catName };
@@ -4548,6 +4554,16 @@ var U = {
     var g = {};
     rows.forEach(function (r) { (g[r[field]] = g[r[field]] || []).push(r); });
     return g;
+  },
+
+  /**
+   * Comparable form of a scanned code (barcode, QR text or SKU): no outer spaces, single inner spaces, any capitals,
+   * and for codes that are only digits, no leading zeros (Google Sheets drops them when it stores a number).
+   */
+  codeKey: function (v) {
+    var s = String(v === null || v === undefined ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase();
+    if (/^\d+$/.test(s)) s = s.replace(/^0+(?=\d)/, '');
+    return s;
   },
 
   inRange: function (iso, from, to) {

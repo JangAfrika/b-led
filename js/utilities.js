@@ -54,4 +54,11 @@ export function store(kind = 'local') {
   };
 }
 
+/** Comparable form of a scanned code; same rule as U.codeKey on the server. */
+export function codeKey(v) {
+  let s = String(v ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (/^\d+$/.test(s)) s = s.replace(/^0+(?=\d)/, '');
+  return s;
+}
+
 export function debounce(fn, ms = 250) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
