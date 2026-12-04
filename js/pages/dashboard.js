@@ -6,25 +6,39 @@ import { money, num, pct, fmtDate, fmtDateTime, todayKey, monthStartKey, daysAgo
 import { can } from '../permissions.js';
 import { receiptNode } from '../../components/receipt.js';
 
+const LIVE_DASHBOARD_MS = 60000;
+
 boot({ page: 'dashboard', title: 'Dashboard', any: ['sales.view', 'finance.view'] }, async (main, me) => {
   const periodSel = h('select', { class: 'form-select form-select-sm w-auto', 'aria-label': 'Period' },
     h('option', { value: 'month' }, 'This month'), h('option', { value: 'today' }, 'Today'), h('option', { value: '30' }, 'Last 30 days'), h('option', { value: '90' }, 'Last 90 days'));
   const body = h('div');
   mount(main, body);
   const range = () => { const v = periodSel.value; const to = todayKey(); return v === 'month' ? { from: monthStartKey(), to } : v === 'today' ? { from: to, to } : { from: daysAgoKey(Number(v) - 1), to }; };
-  periodSel.addEventListener('change', load);
+  // One request at a time: the newest answer wins, and changes made elsewhere refresh the figures at most once a
+  // minute, so a busy shop does not keep the server recalculating the whole dashboard.
+  let seq = 0, running = false, pending = false, lastAt = 0, timer = null;
+  periodSel.addEventListener('change', () => load());
   async function load(quiet) {
+    const mine = ++seq;
     if (quiet !== true) mount(body, spinner());
+    running = true;
     let d;
-    try { d = await call('analytics.dashboard', range()); } catch (e) { if (quiet !== true) mount(body, alertBox(errorText(e))); return; }
+    try { d = await call('analytics.dashboard', range()); } catch (e) { if (mine === seq && quiet !== true) mount(body, alertBox(errorText(e))); return; }
+    finally { running = false; lastAt = Date.now(); if (pending) { pending = false; refreshLater(); } }
+    if (mine !== seq) return;
     const parts = [];
     if (d.ceo) parts.push(ceoView(d.ceo, periodSel));
     if (d.staff) parts.push(staffView(d.staff, me, !!d.ceo));
     mount(body, h('div', { class: 'stack' }, parts));
     if (d.ceo) drawMonths(d.ceo.months);
   }
+  function refreshLater() {
+    if (running) { pending = true; return; }
+    if (timer) return;
+    timer = setTimeout(() => { timer = null; if (document.querySelector('.modal.show')) { setTimeout(refreshLater, 5000); return; } load(true); }, Math.max(0, lastAt + LIVE_DASHBOARD_MS - Date.now()));
+  }
   load();
-  onDataChange(() => { if (!document.querySelector('.modal.show')) load(true); });
+  onDataChange(refreshLater);
 });
 
 /** Percentage change, or null when there is nothing to compare with. */

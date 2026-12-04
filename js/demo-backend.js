@@ -213,7 +213,9 @@ var __MOCK = (function () {
         return {
           get: function (k) { return Object.prototype.hasOwnProperty.call(state.cache, k) ? state.cache[k] : null; },
           put: function (k, v) { if (String(v).length > 100000) throw new Error('Argument too large'); state.cache[k] = String(v); },
-          remove: function (k) { delete state.cache[k]; }
+          remove: function (k) { delete state.cache[k]; },
+          getAll: function (ks) { var o = {}; ks.forEach(function (k) { if (Object.prototype.hasOwnProperty.call(state.cache, k)) o[k] = state.cache[k]; }); return o; },
+          putAll: function (o) { Object.keys(o).forEach(function (k) { if (String(o[k]).length > 100000) throw new Error('Argument too large'); }); Object.keys(o).forEach(function (k) { state.cache[k] = String(o[k]); }); }
         };
       }
     },
@@ -1095,6 +1097,17 @@ var DB = {
   },
 
   find: function (table, pred) { return DB.load(table).rows.filter(pred); },
+
+  /**
+   * Per-request memo for derived lookups (indexes built in one pass over a table). Kept in DB._cache, so every reset
+   * clears it, and any write in this request clears it too.
+   */
+  memo: function (name, build) {
+    var k = '~' + name;
+    if (!DB._cache[k]) DB._cache[k] = { value: build() };
+    return DB._cache[k].value;
+  },
+  _forgetMemo: function () { Object.keys(DB._cache).forEach(function (k) { if (k.charAt(0) === '~') delete DB._cache[k]; }); },
   first: function (table, pred) {
     var rows = DB.load(table).rows;
     for (var i = 0; i < rows.length; i++) if (pred(rows[i])) return rows[i];
@@ -1112,6 +1125,7 @@ var DB = {
     if (t.index[row[t.pk]] !== undefined) fail('CONFLICT', 'Duplicate identifier in ' + table);
     t.index[row[t.pk]] = t.rows.length;
     t.rows.push(row);
+    DB._forgetMemo();
     DB._ops.push({ op: 'insert', table: table, id: row[t.pk], values: U.clean(row) });
     return row;
   },
@@ -1128,6 +1142,7 @@ var DB = {
       row[k] = patch[k];
       changed[k] = patch[k];
     });
+    DB._forgetMemo();
     DB._ops.push({ op: 'update', table: table, id: id, values: changed });
     return row;
   },
@@ -1344,37 +1359,76 @@ function financePeriod(data) {
   return { from: data.from || '', to: data.to || '' };
 }
 
+/**
+ * Day-by-day totals behind profitLoss, built in one pass over each table and kept for the rest of the request, so the
+ * dashboard's many periods (this period, last period, six months, last 30 days, month to date) cost one scan, not ten.
+ * Days are the first 10 characters of the stored date, exactly as U.inRange compares them.
+ */
+function plDayIndex() {
+  return DB.memo('plDays', function () {
+    var days = {};
+    var bucket = function (iso) {
+      if (!iso) return null;
+      var d = String(iso).slice(0, 10);
+      return days[d] = days[d] || { salesCount: 0, gross: 0, discounts: 0, tax: 0, total: 0, cogsPosted: 0, returns: 0, costReversal: 0, opex: 0, losses: 0, byCategory: {} };
+    };
+    var n = function (v) { return Number(v) || 0; };
+    var saleDay = {};
+    DB.all('SALES').forEach(function (s) {
+      if (s.Status === 'Voided') return;
+      var b = bucket(s.SaleDate); if (!b) return;
+      saleDay[s.SaleID] = b;
+      b.salesCount++; b.gross += n(s.Subtotal); b.discounts += n(s.Discount); b.tax += n(s.TaxAmount); b.total += n(s.TotalAmount);
+    });
+    DB.all('SALE_ITEMS').forEach(function (i) { var b = saleDay[i.SaleID]; if (b) b.cogsPosted += n(i.CostOfGoodsSold); });
+    var retDay = {};
+    DB.all('SALES_RETURNS').forEach(function (x) {
+      if (x.Status !== 'Approved' && x.Status !== 'Refunded') return;
+      var b = bucket(x.DecidedAt || x.ReturnDate); if (b) retDay[x.ReturnID] = b;
+    });
+    DB.all('RETURN_ITEMS').forEach(function (i) { var b = retDay[i.ReturnID]; if (b) { b.returns += n(i.RevenueReversal); b.costReversal += n(i.CostReversal); } });
+    var cats = {};
+    DB.all('EXPENSE_CATEGORIES').forEach(function (c) { cats[c.ExpenseCategoryID] = c.CategoryName; });
+    DB.all('EXPENSES').forEach(function (e) {
+      if (e.Status !== 'Approved') return;
+      var b = bucket(e.ExpenseDate); if (!b) return;
+      b.opex += n(e.Amount);
+      var k = cats[e.ExpenseCategoryID] || 'Other'; b.byCategory[k] = (b.byCategory[k] || 0) + e.Amount;
+    });
+    DB.all('STOCK_MOVEMENTS').forEach(function (m) {
+      if (m.MovementType !== 'WRITE_OFF' && m.MovementType !== 'ADJUSTMENT') return;
+      var b = bucket(m.TransactionDate); if (b) b.losses -= n(m.ValueChange);
+    });
+    DB.all('SUPPLIER_RETURNS').forEach(function (x) {
+      if (x.Source !== 'RECEIPT_DAMAGE' || x.Status !== 'Rejected') return;
+      var b = bucket(x.RequestedAt); if (b) b.losses += n(x.ReturnValue);
+    });
+    return days;
+  });
+}
+
 function profitLoss(data) {
   var r = financePeriod(data);
-  var sales = DB.find('SALES', function (s) { return s.Status !== 'Voided' && U.inRange(s.SaleDate, r.from, r.to); });
-  var saleIds = {};
-  sales.forEach(function (s) { saleIds[s.SaleID] = true; });
-  var items = DB.find('SALE_ITEMS', function (i) { return saleIds[i.SaleID]; });
-  var gross = U.sum(sales, 'Subtotal'), discounts = U.sum(sales, 'Discount'), tax = U.sum(sales, 'TaxAmount');
-  var cogsPosted = U.sum(items, 'CostOfGoodsSold');
-  var approvedReturns = DB.find('SALES_RETURNS', function (x) { return (x.Status === 'Approved' || x.Status === 'Refunded') && U.inRange(x.DecidedAt || x.ReturnDate, r.from, r.to); });
-  var retIds = {};
-  approvedReturns.forEach(function (x) { retIds[x.ReturnID] = true; });
-  var retItems = DB.find('RETURN_ITEMS', function (i) { return retIds[i.ReturnID]; });
-  var returns = U.sum(retItems, 'RevenueReversal'), costReversal = U.sum(retItems, 'CostReversal');
-  var expenses = DB.find('EXPENSES', function (e) { return e.Status === 'Approved' && U.inRange(e.ExpenseDate, r.from, r.to); });
-  var opex = U.sum(expenses, 'Amount');
-  var losses = -U.sum(DB.find('STOCK_MOVEMENTS', function (m) { return (m.MovementType === 'WRITE_OFF' || m.MovementType === 'ADJUSTMENT') && U.inRange(m.TransactionDate, r.from, r.to); }), 'ValueChange');
-  losses += U.sum(DB.find('SUPPLIER_RETURNS', function (s) { return s.Source === 'RECEIPT_DAMAGE' && s.Status === 'Rejected' && U.inRange(s.RequestedAt, r.from, r.to); }), 'ReturnValue');
-  var netSales = gross - discounts - returns;
-  var cogs = cogsPosted - costReversal;
-  var grossProfit = netSales - cogs;
+  var days = plDayIndex();
+  var t = { salesCount: 0, gross: 0, discounts: 0, tax: 0, total: 0, cogsPosted: 0, returns: 0, costReversal: 0, opex: 0, losses: 0 };
   var byCategory = {};
-  var cats = {};
-  DB.all('EXPENSE_CATEGORIES').forEach(function (c) { cats[c.ExpenseCategoryID] = c.CategoryName; });
-  expenses.forEach(function (e) { var k = cats[e.ExpenseCategoryID] || 'Other'; byCategory[k] = (byCategory[k] || 0) + e.Amount; });
+  Object.keys(days).forEach(function (d) {
+    if ((r.from && d < r.from) || (r.to && d > r.to)) return;
+    var b = days[d];
+    Object.keys(t).forEach(function (k) { t[k] += b[k]; });
+    Object.keys(b.byCategory).forEach(function (k) { byCategory[k] = (byCategory[k] || 0) + b.byCategory[k]; });
+  });
+  var gross = t.gross, discounts = t.discounts, returns = t.returns;
+  var netSales = gross - discounts - returns;
+  var cogs = t.cogsPosted - t.costReversal;
+  var grossProfit = netSales - cogs;
   return {
-    from: r.from, to: r.to, salesCount: sales.length, grossSales: gross, discounts: discounts, returns: returns, netSales: netSales,
-    taxCollected: tax, cogs: cogs, cogsPosted: cogsPosted, costReversal: costReversal, grossProfit: grossProfit,
+    from: r.from, to: r.to, salesCount: t.salesCount, grossSales: gross, discounts: discounts, returns: returns, netSales: netSales,
+    taxCollected: t.tax, cogs: cogs, cogsPosted: t.cogsPosted, costReversal: t.costReversal, grossProfit: grossProfit,
     grossMarginPercent: netSales ? Math.round(grossProfit / netSales * 1000) / 10 : 0,
-    operatingExpenses: opex, expensesByCategory: byCategory, inventoryLosses: losses,
-    operatingProfit: grossProfit - opex - losses,
-    averageTransactionValue: sales.length ? Math.round(U.sum(sales, 'TotalAmount') / sales.length) : 0,
+    operatingExpenses: t.opex, expensesByCategory: byCategory, inventoryLosses: t.losses,
+    operatingProfit: grossProfit - t.opex - t.losses,
+    averageTransactionValue: t.salesCount ? Math.round(t.total / t.salesCount) : 0,
     returnRatePercent: gross ? Math.round(returns / (gross - discounts) * 1000) / 10 : 0
   };
 }
@@ -1399,7 +1453,7 @@ function financeCashFlow(ctx, data) {
   var net = {};
   Object.keys(inflow).forEach(function (k) { net[k] = inflow[k] - outSup[k] - outRef[k] - outExp[k]; });
   var sessions = DB.find('CASH_SESSIONS', function (s) { return s.Status === 'Closed' && U.inRange(s.ClosingDateTime, r.from, r.to); });
-  var unpaid = DB.all('PURCHASES').map(function (p) { return { p: p, b: purchaseBalance(p) }; }).filter(function (x) { return x.b > 0; });
+  var unpaid = DB.all('PURCHASES').map(function (p) { return { p: p, b: purchaseBalance(p) }; }).filter(function (x) { return x.b > 0; });   // purchaseBalance reads a one-pass index
   var suppliers = {};
   DB.all('SUPPLIERS').forEach(function (s) { suppliers[s.SupplierID] = s.SupplierName; });
   var result = {
@@ -1410,8 +1464,10 @@ function financeCashFlow(ctx, data) {
     supplierBalanceTotal: unpaid.reduce(function (a, x) { return a + x.b; }, 0)
   };
   if (getSettingBool('CREDIT_SALES_ENABLED')) {
+    var paidBySale = {};
+    DB.all('PAYMENTS').forEach(function (p) { paidBySale[p.SaleID] = (paidBySale[p.SaleID] || 0) + (Number(p.Amount) || 0); });
     result.receivables = DB.find('SALES', function (s) { return s.Status === 'PartPaid'; }).map(function (s) {
-      return { SaleID: s.SaleID, InvoiceNumber: s.InvoiceNumber, Balance: s.TotalAmount - U.sum(DB.find('PAYMENTS', function (p) { return p.SaleID === s.SaleID; }), 'Amount') };
+      return { SaleID: s.SaleID, InvoiceNumber: s.InvoiceNumber, Balance: s.TotalAmount - (paidBySale[s.SaleID] || 0) };
     });
   }
   return result;
@@ -1531,8 +1587,38 @@ function pendingApprovalCounts() {
   };
 }
 
+/**
+ * analytics.dashboard. The answer is kept in the shared script cache for DASHBOARD_CACHE_SECONDS, keyed by the data
+ * revision (which changes on every saved change), the user and the period, so opening the dashboard again, or a second
+ * person opening it, does not recalculate everything unless something changed.
+ */
+var DASHBOARD_CACHE_SECONDS = 600;
 function analyticsDashboard(ctx, data) {
   var today = U.dayKey(Date.now());
+  var key = 'bled.dash.' + dataRevision() + '.' + ctx.user.UserID + '.' + today + '.' + String(data.from || '').slice(0, 10) + '.' + String(data.to || '').slice(0, 10);
+  var cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) { /* no cache: just calculate */ }
+  if (cache) {
+    try {
+      var hit = cache.get(key);
+      if (hit) { var parts = JSON.parse(hit); if (parts.n) { var keys = []; for (var i = 0; i < parts.n; i++) keys.push(key + '.' + i); var got = cache.getAll(keys); var raw = ''; for (var j = 0; j < keys.length; j++) { if (!got[keys[j]]) { raw = null; break; } raw += got[keys[j]]; } if (raw) return JSON.parse(raw); } }
+    } catch (e) { /* unreadable: recalculate */ }
+  }
+  var out = buildDashboard(ctx, data, today);
+  if (cache) {
+    try {
+      var text = JSON.stringify(out), chunks = {}, n = Math.ceil(text.length / 90000);
+      if (n <= 20) {
+        for (var k = 0; k < n; k++) chunks[key + '.' + k] = text.slice(k * 90000, (k + 1) * 90000);
+        cache.putAll(chunks, DASHBOARD_CACHE_SECONDS);
+        cache.put(key, JSON.stringify({ n: n }), DASHBOARD_CACHE_SECONDS);
+      }
+    } catch (e) { /* cache full or busy: fine */ }
+  }
+  return out;
+}
+
+function buildDashboard(ctx, data, today) {
   var out = { generatedAt: U.nowIso(), sections: [] };
   if (can(ctx, 'sales.view') || can(ctx, 'inventory.view')) {
     var todaySales = DB.find('SALES', function (s) { return String(s.SaleDate).slice(0, 10) === today; });
@@ -1561,7 +1647,7 @@ function analyticsDashboard(ctx, data) {
     var pl = profitLoss({ from: from, to: to });
     var cf = financeCashFlow(ctx, { from: from, to: to });
     var stockAll = inventoryBalance(ctx, { pageSize: 1 });
-    var fc = analyticsForecast(ctx, {});
+    var fc = analyticsForecast(ctx, {});   // forecast rows feed best sellers, reorder list, outlook and stock health
     var pricing = pricingRecommend(ctx, {});
     out.ceo = {
       period: { from: from, to: to }, profitLoss: pl, stockValue: stockAll.totals.value, unitsOnHand: stockAll.totals.units,
@@ -1987,11 +2073,23 @@ function userNameMap() {
  * independent holder of pricing.approve, and stored in PRICE_HISTORY.
  */
 
+/** One-pass cost lookups for every product, kept for the request (cleared by any write). */
+function costIndex() {
+  return DB.memo('costs', function () {
+    var x = { onHand: onHandByProduct(), lastIn: {}, receipts: {}, lastPurchaseCost: {} };
+    DB.all('STOCK_MOVEMENTS').forEach(function (m) {
+      if (m.QuantityChange > 0) x.lastIn[m.ProductID] = m.UnitCost;
+      if (m.MovementType === 'RECEIPT') { var r = x.receipts[m.ProductID] = x.receipts[m.ProductID] || []; r.push(m.UnitCost); if (r.length > 2) r.shift(); }
+    });
+    DB.all('PURCHASE_ITEMS').forEach(function (l) { if (l.UnitCost > 0 && l.OrderedQuantity) x.lastPurchaseCost[l.ProductID] = (l.LineTotal + l.AllocatedCosts) / l.OrderedQuantity; });
+    return x;
+  });
+}
+
 function currentUnitCost(productId) {
-  var q = 0, v = 0;
-  DB.find('STOCK_BALANCES', function (b) { return b.ProductID === productId; }).forEach(function (b) { q += b.QuantityOnHand; v += b.TotalValue; });
-  if (q > 0) return v / q;
-  return lastKnownCost(productId);
+  var x = costIndex(), s = x.onHand[productId];
+  if (s && s.qty > 0) return s.value / s.qty;
+  return x.lastIn[productId] || 0;
 }
 
 function pricingRecommend(ctx, data) {
@@ -2002,9 +2100,9 @@ function pricingRecommend(ctx, data) {
     var cost = currentUnitCost(p.ProductID);
     var recommended = cost ? Math.ceil(cost / (1 - target / 100) / 100) * 100 : 0; // rounded up to whole dalasi
     var margin = p.SellingPrice && cost ? (p.SellingPrice - cost) / p.SellingPrice * 100 : null;
-    var recent = DB.find('STOCK_MOVEMENTS', function (m) { return m.ProductID === p.ProductID && m.MovementType === 'RECEIPT'; });
-    var lastCost = recent.length ? recent[recent.length - 1].UnitCost : 0;
-    var prevCost = recent.length > 1 ? recent[recent.length - 2].UnitCost : 0;
+    var recent = costIndex().receipts[p.ProductID] || [];
+    var lastCost = recent.length ? recent[recent.length - 1] : 0;
+    var prevCost = recent.length > 1 ? recent[recent.length - 2] : 0;
     return {
       ProductID: p.ProductID, ProductName: p.ProductName, SKU: p.SKU, SellingPrice: p.SellingPrice, UnitCost: Math.round(cost * 100) / 100,
       MarginPercent: margin === null ? null : Math.round(margin * 10) / 10, RecommendedPrice: recommended,
@@ -2064,11 +2162,7 @@ function pricingNeeded(ctx, data) {
       var o = { ProductID: p.ProductID, ProductName: p.ProductName, SKU: p.SKU, CategoryName: cats[p.CategoryID] || '', Brand: p.Brand };
       if (showCost) {
         var cost = currentUnitCost(p.ProductID);
-        if (!cost) {   // not in stock yet: use the landed cost on its latest purchase line that has a cost
-          var lines = DB.find('PURCHASE_ITEMS', function (i) { return i.ProductID === p.ProductID && i.UnitCost > 0; });
-          var l = lines[lines.length - 1];
-          if (l) cost = (l.LineTotal + l.AllocatedCosts) / l.OrderedQuantity;
-        }
+        if (!cost) cost = costIndex().lastPurchaseCost[p.ProductID] || 0;   // not in stock yet: landed cost on its latest costed purchase line
         o.UnitCost = Math.round(cost * 100) / 100;
         var target = getSettingNumber('TARGET_GROSS_MARGIN_PERCENT');
         o.Recommended = cost && target < 100 ? Math.ceil(cost / (1 - target / 100) / 100) * 100 : null;   // rounded up to whole dalasi
@@ -2227,24 +2321,34 @@ function defaultLocationId() {
  * UnitCostAtSale values are never changed.
  */
 
-function purchaseLines(purchaseId) { return DB.find('PURCHASE_ITEMS', function (i) { return i.PurchaseID === purchaseId; }); }
-
-function acceptedSoFar(purchaseItemId) {
-  return U.sum(DB.find('GOODS_RECEIPT_ITEMS', function (r) { return r.PurchaseItemID === purchaseItemId; }), 'AcceptedQuantity');
+/** One-pass lookups for purchases, kept for the request (cleared by any write). */
+function purchaseIndex() {
+  return DB.memo('purchases', function () {
+    var x = { lines: {}, accepted: {}, damaged: {}, paid: {}, credits: {} };
+    var lineToPurchase = {}, receiptToPurchase = {};
+    DB.all('PURCHASE_ITEMS').forEach(function (i) { (x.lines[i.PurchaseID] = x.lines[i.PurchaseID] || []).push(i); lineToPurchase[i.PurchaseItemID] = i.PurchaseID; });
+    DB.all('GOODS_RECEIPT_ITEMS').forEach(function (r) {
+      x.accepted[r.PurchaseItemID] = (x.accepted[r.PurchaseItemID] || 0) + (Number(r.AcceptedQuantity) || 0);
+      x.damaged[r.PurchaseItemID] = (x.damaged[r.PurchaseItemID] || 0) + (Number(r.DamagedQuantity) || 0);
+      if (lineToPurchase[r.PurchaseItemID]) receiptToPurchase[r.ReceiptItemID] = lineToPurchase[r.PurchaseItemID];
+    });
+    DB.all('SUPPLIER_PAYMENTS').forEach(function (p) { x.paid[p.PurchaseID] = (x.paid[p.PurchaseID] || 0) + (Number(p.Amount) || 0); });
+    DB.all('SUPPLIER_RETURNS').forEach(function (s) {
+      var pid = s.Status === 'Approved' && receiptToPurchase[s.ReceiptItemID];
+      if (pid) x.credits[pid] = (x.credits[pid] || 0) + (Number(s.ReturnValue) || 0);
+    });
+    return x;
+  });
 }
-function damagedSoFar(purchaseItemId) {
-  return U.sum(DB.find('GOODS_RECEIPT_ITEMS', function (r) { return r.PurchaseItemID === purchaseItemId; }), 'DamagedQuantity');
-}
 
-function purchasePaid(purchaseId) { return U.sum(DB.find('SUPPLIER_PAYMENTS', function (p) { return p.PurchaseID === purchaseId; }), 'Amount'); }
+function purchaseLines(purchaseId) { return (purchaseIndex().lines[purchaseId] || []).slice(); }
 
-function purchaseCredits(purchaseId) {
-  var items = {};
-  purchaseLines(purchaseId).forEach(function (i) { items[i.PurchaseItemID] = true; });
-  var receiptItems = {};
-  DB.all('GOODS_RECEIPT_ITEMS').forEach(function (r) { if (items[r.PurchaseItemID]) receiptItems[r.ReceiptItemID] = true; });
-  return U.sum(DB.find('SUPPLIER_RETURNS', function (s) { return receiptItems[s.ReceiptItemID] && s.Status === 'Approved'; }), 'ReturnValue');
-}
+function acceptedSoFar(purchaseItemId) { return purchaseIndex().accepted[purchaseItemId] || 0; }
+function damagedSoFar(purchaseItemId) { return purchaseIndex().damaged[purchaseItemId] || 0; }
+
+function purchasePaid(purchaseId) { return purchaseIndex().paid[purchaseId] || 0; }
+
+function purchaseCredits(purchaseId) { return purchaseIndex().credits[purchaseId] || 0; }
 
 function purchaseBalance(p) { return p.Status === 'Cancelled' ? 0 : p.TotalAmount - purchasePaid(p.PurchaseID) - purchaseCredits(p.PurchaseID); }
 
