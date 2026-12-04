@@ -5,6 +5,7 @@ import { money, parseMoney, moneyInputValue, num, fmtDateTime, METHOD_LABEL, deb
 import { can } from '../permissions.js';
 import { EMBEDDED } from '../config.js';
 import { receiptNode, printReceipt, invoiceNode, printInvoice } from '../../components/receipt.js';
+import { startCamera, cameraError, repeatGuard, beep } from '../../components/scanner.js';
 
 boot({ page: 'sales', title: 'Sell', any: ['sales.create', 'sales.view'] }, async (main, me) => {
   const defs = [];
@@ -12,6 +13,12 @@ boot({ page: 'sales', title: 'Sell', any: ['sales.create', 'sales.view'] }, asyn
   if (can(me, 'sales.view')) defs.push({ id: 'history', label: 'Sales & receipts', icon: 'receipt', render: () => history(me) });
   mount(main, tabs(defs));
 });
+
+/** Stock count in colour: red when none is left, green when there is stock. */
+function stockLeft(qty, word) {
+  const n = Number(qty) || 0;
+  return h('span', { class: 'stock-left ' + (n > 0 ? 'in' : 'out') }, `${num(n)} ${word}`);
+}
 
 /* ============================================================ POS */
 function pos(me) {
@@ -32,7 +39,7 @@ function pos(me) {
   const search = combobox({
     placeholder: 'Scan barcode or type product name / SKU…',
     search: async (q) => q ? (await call('products.list', { q, status: 'Active', pageSize: 12 })).items : [],
-    render: (p) => h('div', { class: 'd-flex justify-content-between gap-2' }, h('span', null, h('span', { class: 'fw-semibold' }, p.ProductName), h('div', { class: 'small text-muted' }, `${p.SKU}${p.Barcode ? ' · ' + p.Barcode : ''} · ${num(p.OnHand)} in stock`)), h('span', { class: 'fw-semibold tabular' }, p.SellingPrice > 0 ? money(p.SellingPrice) : 'No price yet')),
+    render: (p) => h('div', { class: 'd-flex justify-content-between gap-2' }, h('span', null, h('span', { class: 'fw-semibold' }, p.ProductName), h('div', { class: 'small text-muted' }, `${p.SKU}${p.Barcode ? ' · ' + p.Barcode : ''} · `, stockLeft(p.OnHand, 'in stock'))), h('span', { class: 'fw-semibold tabular' }, p.SellingPrice > 0 ? money(p.SellingPrice) : 'No price yet')),
     onPick: (p, input) => { add(p); input.value = ''; input.focus(); }
   });
   search.classList.add('pos-search', 'mb-0');
@@ -47,10 +54,70 @@ function pos(me) {
     else search.input.dispatchEvent(new Event('focus'));
   }, true);
   const quick = h('div', { class: 'quick-grid' }, spinner());
-  left.append(card(null, h('div', { class: 'stack' }, search, h('div', { class: 'kbd-hint' }, 'Tip: press / to jump to search. Scanned barcodes are added automatically.'))), card('Products', quick));
+
+  // ---- camera scanning (phone or tablet): each barcode or QR code read adds one unit to the cart
+  const camBtn = h('button', { type: 'button', class: 'btn btn-primary pos-cam-btn' }, icon('camera', 'me-2'), 'Scan with camera');
+  const video = h('video', { playsinline: true, muted: true, autoplay: true });
+  const lightBtn = h('button', { type: 'button', class: 'btn btn-sm btn-light', hidden: true }, icon('lightbulb', 'me-1'), 'Light');
+  const stopBtn = h('button', { type: 'button', class: 'btn btn-sm btn-light' }, icon('x-lg', 'me-1'), 'Stop');
+  const camStatus = h('div', { class: 'pos-cam-status', role: 'status', 'aria-live': 'polite' });
+  const camBox = h('div', { class: 'pos-cam', hidden: true },
+    h('div', { class: 'scan-camera' }, video, h('div', { class: 'scan-frame', 'aria-hidden': 'true' }), h('div', { class: 'pos-cam-tools' }, lightBtn, stopBtn)),
+    camStatus,
+    h('button', { type: 'button', class: 'btn btn-success w-100 mt-2 pos-cam-done', onclick: () => { camOff(); right.scrollIntoView({ block: 'start', behavior: 'smooth' }); } }, icon('check2-circle', 'me-2'), 'Done scanning: go to payment'));
+  let cam = null, codes = null;
+  const fresh = repeatGuard();
+  const sayCam = (text, kind) => { camStatus.className = 'pos-cam-status ' + (kind || ''); camStatus.textContent = text; };
+  /** Product lookup by barcode or item code: one list download when the camera starts, so each scan is instant. */
+  async function loadCodes() {
+    const m = new Map();
+    for (let page = 1; page <= 20; page++) {
+      const r = await call('products.list', { status: 'Active', pageSize: 500, page });
+      r.items.forEach(p => { if (p.Barcode) m.set(String(p.Barcode).trim(), p); if (p.SKU) m.set(String(p.SKU).trim().toLowerCase(), p); });
+      if (page * r.pageSize >= r.total) break;
+    }
+    codes = m;
+  }
+  async function onScan(raw) {
+    const code = String(raw || '').trim();
+    if (!code || !fresh(code)) return;
+    let p = codes && (codes.get(code) || codes.get(code.toLowerCase()));
+    if (!p || !(p.OnHand > 0)) { try { p = (await call('products.list', { code, status: 'Active', pageSize: 1 })).items[0]; } catch { p = null; } }
+    if (!p) { beep(false); sayCam(`Code ${code} is not linked to any product. Search by name instead.`, 'bad'); return; }
+    if (!(p.SellingPrice > 0)) { beep(false); sayCam(`${p.ProductName} has no selling price yet. It cannot be sold.`, 'bad'); return; }
+    const before = cart.reduce((n, c) => n + c.quantity, 0);
+    add(p);
+    if (cart.reduce((n, c) => n + c.quantity, 0) === before) { beep(false); sayCam(`${p.ProductName} is out of stock.`, 'bad'); return; }
+    const line = cart.find(c => c.product.ProductID === p.ProductID);
+    beep(true);
+    const items = cart.reduce((n, c) => n + c.quantity, 0);
+    sayCam(`Added ${p.ProductName} (${line.quantity} in sale). ${items} ${items === 1 ? 'item' : 'items'} so far.`, 'ok');
+  }
+  async function camOn() {
+    camBox.hidden = false; camBtn.hidden = true; sayCam('Starting the camera…');
+    try {
+      const [c] = await Promise.all([startCamera(video, onScan), codes ? null : loadCodes().catch(() => { codes = new Map(); })]);
+      cam = c;
+      lightBtn.hidden = !cam.torch;
+      sayCam('Hold each item\'s barcode or QR code inside the box. Each item adds 1; show the next item to continue.');
+      camBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    } catch (e) { camOff(); sayCam(cameraError(e), 'bad'); camBox.hidden = false; video.parentElement.hidden = true; camBox.querySelector('.pos-cam-done').hidden = true; }
+  }
+  function camOff() {
+    if (cam) { try { cam.stop(); } catch { /* already stopped */ } cam = null; }
+    video.parentElement.hidden = false; camBox.hidden = true; camBox.querySelector('.pos-cam-done').hidden = false; camBtn.hidden = false; lightBtn.hidden = true;
+  }
+  camBtn.addEventListener('click', camOn);
+  stopBtn.addEventListener('click', camOff);
+  lightBtn.addEventListener('click', async () => { try { const lit = await cam.torch(); lightBtn.classList.toggle('btn-warning', lit); } catch { lightBtn.hidden = true; } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && cam) camOff(); });
+  window.addEventListener('pagehide', camOff);
+  const camWatch = setInterval(() => { if (!root.isConnected && root.dataset.shown) { camOff(); clearInterval(camWatch); } else if (root.isConnected) root.dataset.shown = '1'; }, 1000);
+
+  left.append(card(null, h('div', { class: 'stack' }, search, camBtn, camBox, h('div', { class: 'kbd-hint' }, 'Scan with the phone camera, a handheld scanner, or type a name. Each scan adds 1 to the sale.'))), card('Products', quick));
   call('products.list', { status: 'Active', pageSize: 60 }).then(r => {
     mount(quick, r.items.length ? r.items.map(p => h('button', { class: 'quick-item' + (p.OnHand <= 0 ? ' out' : ''), type: 'button', onclick: () => add(p), disabled: p.OnHand <= 0 || null, title: p.OnHand <= 0 ? 'Out of stock' : 'Add to sale' },
-      h('div', { class: 'small fw-semibold text-truncate' }, p.ProductName), h('div', { class: 'small text-muted' }, `${p.SKU} · ${num(p.OnHand)} left`), h('div', { class: 'price mt-1' }, p.SellingPrice > 0 ? money(p.SellingPrice) : 'No price yet')))
+      h('div', { class: 'small fw-semibold text-truncate' }, p.ProductName), h('div', { class: 'small text-muted' }, `${p.SKU} · `, stockLeft(p.OnHand, 'left')), h('div', { class: 'price mt-1' }, p.SellingPrice > 0 ? money(p.SellingPrice) : 'No price yet')))
       : emptyState('No products yet', 'Register products first.', h('a', { class: 'btn btn-primary btn-sm mt-2', href: 'products.html#new' }, 'Add product')));
   }).catch(e => mount(quick, alertBox(errorText(e))));
   document.addEventListener('keydown', (e) => { if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); search.input.focus(); } });

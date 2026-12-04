@@ -23,7 +23,7 @@ function list(ctx) {
   const cols = [
     { key: 'ProductName', label: 'Product', render: r => h('div', null, h('div', { class: 'fw-semibold' }, r.ProductName), h('div', { class: 'small text-muted' }, [r.Wattage, r.ColourTemperature, r.Voltage].filter(Boolean).join(' · '))) },
     { key: 'SKU', label: 'SKU' }, { key: 'CategoryName', label: 'Category', hideSm: true },
-    { key: 'SellingPrice', label: 'Price', align: 'end', render: r => r.SellingPrice > 0 ? money(r.SellingPrice) : h('span', { class: 'badge rounded-pill text-bg-warning' }, 'No price yet') }, { key: 'OnHand', label: 'On hand', type: 'number', align: 'end' }, { key: 'StockStatus', label: 'Stock', type: 'badge' }
+    { key: 'SellingPrice', label: 'Price', align: 'end', render: r => r.SellingPrice > 0 ? money(r.SellingPrice) : h('span', { class: 'badge rounded-pill text-bg-warning' }, 'No price yet') }, { key: 'OnHand', label: 'On hand', align: 'end', render: r => h('span', { class: 'stock-left ' + (r.OnHand > 0 ? 'in' : 'out') }, num(r.OnHand)) }, { key: 'StockStatus', label: 'Stock', type: 'badge' }
   ];
   if (cost) cols.splice(4, 0, { key: 'AverageUnitCost', label: 'Avg cost', type: 'money', align: 'end', hideSm: true }, { key: 'MarginPercent', label: 'Margin', type: 'pct', align: 'end', hideSm: true });
   const table = dataTable({
