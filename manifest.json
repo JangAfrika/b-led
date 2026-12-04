@@ -1,0 +1,9 @@
+{
+  "name": "B-LED Management System",
+  "short_name": "B-LED",
+  "start_url": "index.html",
+  "display": "standalone",
+  "background_color": "#0b1630",
+  "theme_color": "#0b1630",
+  "icons": [{ "src": "assets/logo.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

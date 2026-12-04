@@ -1,0 +1,66 @@
+@media (max-width: 1199.98px) {
+  .pos { grid-template-columns: minmax(0, 1fr) 340px; }
+}
+@media (max-width: 991.98px) {
+  .sidebar { position: fixed; left: 0; top: 0; bottom: 0; transform: translateX(-100%); transition: transform .2s ease; width: var(--sidebar-w) !important; }
+  .sidebar.collapsed .nav-text, .sidebar.collapsed .brand-text, .sidebar.collapsed .nav-group-title { display: initial; }
+  body.nav-open .sidebar { transform: none; }
+  body.nav-open .sidebar-backdrop { display: block; position: fixed; inset: 0; background: rgba(5, 10, 25, .5); z-index: 1035; }
+  .pos { grid-template-columns: minmax(0, 1fr); }
+  .sticky-panel { position: static; }
+  .login-wrap { grid-template-columns: minmax(0, 1fr); }
+  .login-art { padding: 2rem max(16px, 2rem); min-height: 0; }
+  .login-art .hide-sm { display: none; }
+}
+@media (max-width: 575.98px) {
+  body { font-size: 15px; }
+  .content { padding: 1rem 16px 2.5rem; }
+  .topbar { padding: .55rem 16px; }
+  .page-title { font-size: 1.1rem; }
+  .stat-value { font-size: 1.3rem; }
+  .grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .table-tools .search-box, .table-tools .filter { min-width: 0; max-width: none; flex: 1 1 100%; }
+  /* stacked tables on phones */
+  .data-table table thead { display: none; }
+  .data-table table tr { display: block; border: 1px solid var(--bled-border); border-radius: 10px; margin-bottom: .6rem; padding: .35rem .6rem; background: var(--bled-surface); }
+  .data-table table td { display: flex; justify-content: space-between; gap: 1rem; border: 0; padding: .3rem 0; text-align: right !important; }
+  .data-table table td::before { content: attr(data-label); color: var(--bled-muted); font-size: .8rem; text-align: left; }
+  .data-table table td.d-none { display: none !important; }
+  .cart-line { grid-template-columns: minmax(0, 1fr) auto; }
+  .cart-line .line-total { grid-column: 1 / -1; text-align: right; }
+}
+
+/* Phones: compact sizes so more fits on screen. Also stop phone browsers enlarging text on their own. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+@media (max-width: 575.98px) {
+  body { font-size: 14px; }
+  .content { padding: .85rem 16px 2rem; }
+  .page-title { font-size: 1rem; }
+  h2, .h2 { font-size: 1.15rem; } h3, .h3 { font-size: 1.05rem; } .h5, h5 { font-size: .98rem; } .h6, h6 { font-size: .9rem; }
+  .card-body { padding: .8rem; }
+  .card-header { padding: .6rem .8rem; }
+  .stat-card .card-body { padding: .65rem .7rem; }
+  .stat-card .d-flex { gap: .55rem !important; align-items: flex-start !important; }
+  .stat-icon, .role-card .stat-icon { width: 32px; height: 32px; flex: 0 0 32px; font-size: .95rem; border-radius: 8px; }
+  .stat-label { font-size: .64rem; letter-spacing: .03em; }
+  .stat-value { font-size: 1rem; overflow-wrap: anywhere; }
+  .stat-hint { font-size: .72rem; }
+  .row.g-3 { --bs-gutter-x: .6rem; --bs-gutter-y: .6rem; }
+  .list-group-item { padding: .55rem .7rem; }
+  .btn { --bs-btn-padding-y: .4rem; --bs-btn-padding-x: .7rem; --bs-btn-font-size: .9rem; }
+  .btn-lg { --bs-btn-padding-y: .55rem; --bs-btn-font-size: 1rem; }
+  .form-control, .form-select { font-size: 16px; } /* 16px stops iPhones zooming into fields */
+  .alert { padding: .6rem .75rem; font-size: .88rem; }
+  .table { font-size: .88rem; }
+  .cart-total, .big-number { font-size: 1.45rem; }
+  .login-art { padding: 1.25rem 16px; }
+  .login-art h1 { font-size: 1.5rem; }
+  .login-panel { padding: 1.25rem 16px; }
+  .topbar .user-btn { padding: .3rem .5rem; }
+  /* Filters two per row; search and the action button take the full width. */
+  .table-tools { gap: .5rem !important; margin-bottom: .75rem !important; }
+  .table-tools .filter { flex: 1 1 calc(50% - .25rem); min-width: 0; }
+  .table-tools .filter .form-label { font-size: .72rem; margin-bottom: .15rem !important; }
+  .table-tools .form-select, .table-tools .form-control { padding-top: .3rem; padding-bottom: .3rem; }
+  .table-tools > .btn, .table-tools > div:last-child > .btn { width: 100%; }
+}

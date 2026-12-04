@@ -1,0 +1,16 @@
+/* Print layout: hides the app chrome; prints receipts and reports cleanly. */
+@page { margin: 12mm; }
+body { background: #fff !important; color: #000 !important; font-size: 11pt; }
+.sidebar, .topbar, .table-tools, .btn, .nav-tabs, .toast-container, .no-print, .pagination, .modal-backdrop { display: none !important; }
+.layout, .main-col, .content { display: block !important; padding: 0 !important; }
+.card { border: 0 !important; box-shadow: none !important; }
+.data-table table thead { display: table-header-group !important; }
+.data-table table tr { display: table-row !important; border: 0 !important; }
+.data-table table td { display: table-cell !important; }
+.data-table table td::before { content: none !important; }
+body.printing-receipt > *:not(#print-area) { display: none !important; }
+#print-area { display: block !important; }
+#print-area .receipt { border: 0; max-width: 80mm; padding: 0; }
+.print-only { display: block !important; }
+body.printing-invoice #print-area .invoice { max-width: none; font-size: 10.5pt; }
+body.printing-invoice #print-area * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
