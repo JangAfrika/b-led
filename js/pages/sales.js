@@ -6,6 +6,7 @@ import { can } from '../permissions.js';
 import { EMBEDDED } from '../config.js';
 import { receiptNode, printReceipt, invoiceNode, printInvoice } from '../../components/receipt.js';
 import { startCamera, cameraError, repeatGuard, beep } from '../../components/scanner.js';
+import { onDataChange } from '../live.js';
 
 boot({ page: 'sales', title: 'Sell', any: ['sales.create', 'sales.view'] }, async (main, me) => {
   const defs = [];
@@ -115,11 +116,20 @@ function pos(me) {
   const camWatch = setInterval(() => { if (!root.isConnected && root.dataset.shown) { camOff(); clearInterval(camWatch); } else if (root.isConnected) root.dataset.shown = '1'; }, 1000);
 
   left.append(card(null, h('div', { class: 'stack' }, search, camBtn, camBox, h('div', { class: 'kbd-hint' }, 'Scan with the phone camera, a handheld scanner, or type a name. Each scan adds 1 to the sale.'))), card('Products', quick));
-  call('products.list', { status: 'Active', pageSize: 60 }).then(r => {
+  // Product tiles with stock left. Reloaded after each sale and whenever stock changes elsewhere, so the counts are
+  // always what is really on hand.
+  const loadQuick = () => call('products.list', { status: 'Active', pageSize: 60 }).then(r => {
     mount(quick, r.items.length ? r.items.map(p => h('button', { class: 'quick-item' + (p.OnHand <= 0 ? ' out' : ''), type: 'button', onclick: () => add(p), disabled: p.OnHand <= 0 || null, title: p.OnHand <= 0 ? 'Out of stock' : 'Add to sale' },
       h('div', { class: 'small fw-semibold text-truncate' }, p.ProductName), h('div', { class: 'small text-muted' }, `${p.SKU} · `, stockLeft(p.OnHand, 'left')), h('div', { class: 'price mt-1' }, p.SellingPrice > 0 ? money(p.SellingPrice) : 'No price yet')))
       : emptyState('No products yet', 'Register products first.', h('a', { class: 'btn btn-primary btn-sm mt-2', href: 'products.html#new' }, 'Add product')));
   }).catch(e => mount(quick, alertBox(errorText(e))));
+  loadQuick();
+  let quickTimer = null;
+  const refreshStock = () => {
+    clearTimeout(quickTimer);
+    quickTimer = setTimeout(() => { loadQuick(); if (cam) loadCodes().catch(() => {}); else codes = null; }, 400);
+  };
+  onDataChange(refreshStock);
   document.addEventListener('keydown', (e) => { if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); search.input.focus(); } });
 
   // ---- cart panel
@@ -192,7 +202,7 @@ function pos(me) {
   function renderPay() {
     const parts = [];
     if (payMethod === 'CASH') {
-      parts.push(h('div', { class: 'mb-2' }, h('label', { class: 'form-label', for: 'tendered' }, split ? 'Cash part received' : 'Cash received from customer'), h('div', { class: 'input-group input-group-lg' }, h('span', { class: 'input-group-text' }, 'D'), tendered)));
+      parts.push(h('div', { class: 'mb-2' }, h('label', { class: 'form-label', for: 'tendered' }, split ? 'Cash part received' : 'Cash received from customer', h('span', { class: 'text-danger ms-1', 'aria-hidden': 'true' }, '*')), h('div', { class: 'input-group input-group-lg' }, h('span', { class: 'input-group-text' }, 'D'), tendered)));
       if (s.paymentMethods.length > 1) parts.push(h('button', { type: 'button', class: 'btn btn-link btn-sm px-0', onclick: () => { split = !split; renderPay(); } }, split ? 'Remove second payment' : 'Customer pays part by bank / mobile money'));
       if (split) parts.push(h('div', { class: 'row g-2 mb-2' }, h('div', { class: 'col-5' }, h('label', { class: 'form-label small', for: 'm2' }, 'Method'), split2Method), h('div', { class: 'col-7' }, h('label', { class: 'form-label small', for: 'a2' }, 'Amount'), split2Amount), h('div', { class: 'col-12' }, h('label', { class: 'form-label small', for: 'r2' }, 'Reference'), split2Ref)));
     } else {
@@ -209,10 +219,10 @@ function pos(me) {
       const other = parseMoney(split2Amount.value) || 0;
       const cashPart = quote.total - other;
       const t = parseMoney(tendered.value);
-      return [{ method: 'CASH', amount: cashPart, tendered: t === null ? cashPart : t }, { method: split2Method.value, amount: other, reference: split2Ref.value.trim() }].filter(p => p.amount > 0);
+      return [{ method: 'CASH', amount: cashPart, tendered: t }, { method: split2Method.value, amount: other, reference: split2Ref.value.trim() }].filter(p => p.amount > 0);
     }
     const t = parseMoney(tendered.value);
-    return [{ method: 'CASH', amount: quote.total, tendered: t === null ? quote.total : t }];
+    return [{ method: 'CASH', amount: quote.total, tendered: t }];
   }
   function renderChange() {
     const parts = [];
@@ -246,6 +256,10 @@ function pos(me) {
     if (over) { mount(errBox, alertBox(`Only ${over.available} ${over.productName} in stock. Lower the quantity.`, 'warning')); return; }
     const pays = payments();
     const cashPay = pays.find(p => p.method === 'CASH');
+    const name = custName.value.trim(), phone = custPhone.value.trim();
+    if (!name || !phone) { mount(errBox, alertBox('Enter the customer\'s name and phone number.', 'warning')); (name ? custPhone : custName).focus(); return; }
+    if (!/^[+0-9 ()-]{5,30}$/.test(phone)) { mount(errBox, alertBox('Enter a valid phone number for the customer.', 'warning')); custPhone.focus(); return; }
+    if (cashPay && (cashPay.tendered === null || cashPay.tendered === undefined)) { mount(errBox, alertBox('Enter the cash received from the customer.', 'warning')); tendered.focus(); return; }
     if (cashPay && cashPay.tendered < cashPay.amount) { mount(errBox, alertBox('The cash received is less than the amount due.', 'warning')); return; }
     const missingRef = pays.find(p => p.method !== 'CASH' && !p.reference);
     if (missingRef) { mount(errBox, alertBox(`Enter the ${METHOD_LABEL[missingRef.method].toLowerCase()} reference.`, 'warning')); return; }
@@ -257,7 +271,7 @@ function pos(me) {
         h('tr', { class: 'fw-bold' }, h('td', null, 'Total'), h('td', { class: 'tabular' }, money(quote.total))),
         pays.map(p => h('tr', null, h('td', null, `Paid by ${METHOD_LABEL[p.method].toLowerCase()}${p.reference ? ' (' + p.reference + ')' : ''}`), h('td', { class: 'tabular' }, money(p.amount)))),
         cashPay && cashPay.tendered > cashPay.amount ? h('tr', { class: 'table-success' }, h('td', null, 'Change to give'), h('td', { class: 'tabular fw-bold' }, money(cashPay.tendered - cashPay.amount))) : null)),
-      custName.value || custPhone.value ? h('p', { class: 'small text-muted mb-0' }, `Customer: ${[custName.value, custPhone.value].filter(Boolean).join(', ')}`) : null);
+      h('p', { class: 'small text-muted mb-0' }, `Customer: ${name}, ${phone}`));
     const go = h('button', { class: 'btn btn-primary btn-lg' }, icon('check2-circle', 'me-2'), 'Complete sale');
     const m = modal({ title: 'Check the sale before posting', body, footer: [h('button', { class: 'btn btn-outline-secondary', 'data-bs-dismiss': 'modal' }, 'Back to cart'), go] });
     go.addEventListener('click', async () => {
@@ -277,6 +291,7 @@ function pos(me) {
       h('button', { class: 'btn btn-outline-primary', onclick: () => printInvoice(receipt) }, icon('printer', 'me-1'), 'Print invoice')];
     modal({ title: 'Sale complete', body, footer: [printBtns, h('button', { class: 'btn btn-primary', 'data-bs-dismiss': 'modal' }, icon('plus', 'me-1'), 'Next sale')], onClose: () => search.input.focus() });
     reset();
+    refreshStock();
     call('cash.current', {}).then(c => { cash = c; }).catch(() => {});
   }
   function reset() {
@@ -286,8 +301,10 @@ function pos(me) {
     renderLines(); renderTotals(); renderPay();
   }
 
-  const details = h('details', { class: 'mb-2' }, h('summary', { class: 'small' }, 'Customer details for receipt or warranty (optional)'),
-    h('div', { class: 'row g-2 mt-1' }, h('div', { class: 'col-6' }, h('label', { class: 'form-label small', for: 'custName' }, 'Name'), custName), h('div', { class: 'col-6' }, h('label', { class: 'form-label small', for: 'custPhone' }, 'Phone'), custPhone)));
+  const req = h('span', { class: 'text-danger ms-1', 'aria-hidden': 'true' }, '*');
+  custName.required = true; custPhone.required = true; tendered.required = true;
+  const details = h('div', { class: 'mb-2' }, h('div', { class: 'form-label mb-1' }, 'Customer'),
+    h('div', { class: 'row g-2' }, h('div', { class: 'col-6' }, h('label', { class: 'form-label small', for: 'custName' }, 'Name', req.cloneNode(true)), custName), h('div', { class: 'col-6' }, h('label', { class: 'form-label small', for: 'custPhone' }, 'Phone', req.cloneNode(true)), custPhone)));
   right.append(card('Current sale', h('div', { class: 'stack' },
     linesBox,
     h('div', null, h('label', { class: 'form-label small', for: 'discount' }, 'Discount (D)'), h('div', { class: 'input-group' }, h('span', { class: 'input-group-text' }, 'D'), discountIn), h('div', { class: 'form-text', id: 'discHelp' }, `Up to ${s.maxDiscountPercent}% of the subtotal.`)),

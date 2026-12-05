@@ -48,7 +48,8 @@ boot({ page: 'users', title: 'Users', any: ['users.manage'] }, async (main, me) 
       h('button', { class: 'btn btn-sm btn-outline-secondary me-1', onclick: () => passwordDialog(r), title: 'Password' }, icon('key'), h('span', { class: 'visually-hidden' }, 'Password')),
       r.Status === 'Active'
         ? h('button', { class: 'btn btn-sm btn-outline-danger', onclick: () => setStatus(r, 'Suspended') }, 'Suspend')
-        : h('button', { class: 'btn btn-sm btn-outline-success', onclick: () => setStatus(r, 'Active') }, 'Reactivate')],
+        : h('button', { class: 'btn btn-sm btn-outline-success', onclick: () => setStatus(r, 'Active') }, 'Reactivate'),
+      h('button', { class: 'btn btn-sm btn-danger ms-1', onclick: () => deleteUser(r), title: 'Delete user' }, icon('trash'), h('span', { class: 'visually-hidden' }, 'Delete'))],
     empty: { title: 'No users match' }
   });
 
@@ -108,6 +109,11 @@ boot({ page: 'users', title: 'Users', any: ['users.manage'] }, async (main, me) 
     const suspend = status !== 'Active';
     if (!await confirmDialog({ title: suspend ? `Suspend ${u.FullName}?` : `Reactivate ${u.FullName}?`, body: suspend ? 'They will be signed out at once and cannot sign in until reactivated. Their records stay.' : 'They will be able to sign in again.', confirmText: suspend ? 'Suspend' : 'Reactivate', danger: suspend })) return;
     if (await submit(h('button'), 'admin.users.suspend', { userId: u.UserID, status }, { success: suspend ? 'User suspended.' : 'User reactivated.' })) table.refresh();
+  }
+
+  async function deleteUser(u) {
+    if (!await confirmDialog({ title: `Delete ${u.FullName}?`, body: `${u.Email} will be signed out at once, can never sign in again, and disappears from this list. Their past sales and records keep their name. The email address can be used for a new account. This cannot be undone.`, confirmText: 'Delete user', danger: true })) return;
+    if (await submit(h('button'), 'admin.users.delete', { userId: u.UserID }, { success: 'User deleted.' })) table.refresh();
   }
 
   mount(main, pageHeader('Staff who can sign in to B-LED. There must always be at least one active administrator.',
