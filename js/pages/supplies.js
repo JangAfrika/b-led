@@ -2,7 +2,7 @@ import { boot } from '../layout.js';
 import { h, icon, mount, card, dataTable, toast, selectFilter, field, readForm, submit, modal, spinner, alertBox, errorText, badge, confirmDialog, emptyState } from '../ui.js';
 import { call } from '../api.js';
 import { money, num, fmtDate, fmtDateTime, parseMoney, codeKey } from '../utilities.js';
-import { can } from '../permissions.js';
+import { can, ceoDirect } from '../permissions.js';
 import { productPicker } from './inventory.js';
 import { importSupplies } from '../../components/supply-import.js';
 import { scanPanel, beep } from '../../components/scanner.js';
@@ -230,7 +230,7 @@ async function openPurchase(ctx, id, table, receive = false) {
       field({ label: 'Quantity', name: 'quantity', type: 'number', min: 1, required: true }), field({ label: 'Reason', name: 'reason', required: true, max: 200 }));
     const b = h('button', { class: 'btn btn-primary' }, 'Send for approval');
     const mm = modal({ title: 'Return to supplier', body: f, footer: [b] });
-    b.addEventListener('click', async () => { const { values, ok } = readForm(f); if (ok && await submit(b, 'supplierReturns.request', Object.assign({ receiptItemId: x.ReceiptItemID }, values), { success: 'Supplier return sent for CEO approval.' })) mm.close(); });
+    b.addEventListener('click', async () => { const { values, ok } = readForm(f); if (ok && await submit(b, 'supplierReturns.request', Object.assign({ receiptItemId: x.ReceiptItemID }, values), { success: ceoDirect(ctx.me) ? 'Supplier return approved.' : 'Supplier return sent for CEO approval.' })) mm.close(); });
   };
   if (receive && p.Status !== 'Received' && can(ctx.me, 'supplies.receive')) showReceive(); else showDetail();
 }

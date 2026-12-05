@@ -47,7 +47,7 @@ function newReturn(me) {
       if (!reason.value.trim()) { mount(err, alertBox('Enter the reason for the return.', 'warning')); reason.focus(); return; }
       if (!await confirmDialog({ title: 'Send this return for approval?', body: h('ul', null, items.map(i => h('li', null, `${i.quantity} × ${i.name} (${i.condition === 'Sellable' ? 'can be resold' : 'damaged'})`))), confirmText: 'Send for approval' })) return;
       const r = await submit(btn, 'returns.request', { saleId: sale.saleId, reason: reason.value.trim(), refundMethod: method.value, items: items.map(({ saleItemId, quantity, condition }) => ({ saleItemId, quantity, condition })) }, { onError: (e) => mount(err, alertBox(errorText(e))) });
-      if (r) { mount(out, alertBox(`Return sent for approval. Refund due: ${money(r.refundAmount)}.`, 'success')); inv.value = ''; }
+      if (r) { mount(out, alertBox(r.approvedDirectly ? `Return approved. Refund due: ${money(r.refundAmount)}. Pay it from the returns list.` : `Return sent for approval. Refund due: ${money(r.refundAmount)}.`, 'success')); inv.value = ''; }
     });
   }
   const f = h('form', { class: 'row g-2 align-items-end mb-3', onsubmit: find }, h('div', { class: 'col-md-6' }, h('label', { class: 'form-label', for: 'inv' }, 'Invoice number from the receipt'), inv), h('div', { class: 'col-auto' }, h('button', { class: 'btn btn-primary btn-lg', type: 'submit' }, icon('search', 'me-1'), 'Find sale')));

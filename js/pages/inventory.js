@@ -126,7 +126,8 @@ function adjustmentsTab(me, locations) {
       if (!product) { mount(err, alertBox('Choose a product.', 'warning')); return; }
       const { values, ok } = readForm(f, { unitCost: { money: true } });
       if (!ok) return;
-      if (await submit(btn, 'adjustments.request', Object.assign({ productId: product.ProductID }, values), { success: 'Adjustment sent for approval.', onError: x => mount(err, alertBox(errorText(x))) })) { f.reset(); product = null; table.refresh(); }
+      const r = await submit(btn, 'adjustments.request', Object.assign({ productId: product.ProductID }, values), { onError: x => mount(err, alertBox(errorText(x))) });
+      if (r) { mount(err, alertBox(r.approvedDirectly ? 'Adjustment applied to stock.' : 'Adjustment sent for approval.', 'success')); f.reset(); product = null; table.refresh(); }
     });
     parts.push(card('Request a stock adjustment', h('div', null, h('p', { class: 'text-muted' }, 'Stock does not change until the CEO approves.'), f)));
   }

@@ -12,7 +12,19 @@ boot({ page: 'sales', title: 'Sell', any: ['sales.create', 'sales.view'] }, asyn
   const defs = [];
   if (can(me, 'sales.create')) defs.push({ id: 'pos', label: 'New sale', icon: 'cart3', render: () => pos(me) });
   if (can(me, 'sales.view')) defs.push({ id: 'history', label: 'Sales & receipts', icon: 'receipt', render: () => history(me) });
-  mount(main, tabs(defs));
+  const due = h('div');
+  mount(main, due, tabs(defs));
+  // v1.7.2 (owner's rule): sales stop until last month's report is submitted.
+  if (can(me, 'sales.create') && can(me, 'cash.operate')) {
+    call('monthlyReports.list', {}).then(r => {
+      if (!r.dueNow) return;
+      const [y, m] = r.lastPeriod.split('-');
+      const month = new Date(Date.UTC(+y, +m - 1, 1)).toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+      mount(due, h('div', { class: 'alert alert-danger d-flex flex-wrap align-items-center gap-2', role: 'alert' },
+        h('div', null, h('strong', null, `Sales are stopped until you submit your monthly report for ${month}.`), ' It takes a minute.'),
+        h('a', { class: 'btn btn-sm btn-danger ms-auto', href: 'monthly-reports.html' }, icon('calendar-check', 'me-1'), 'Submit the report')));
+    }).catch(() => {});
+  }
 });
 
 /** Stock count in colour: red when none is left, green when there is stock. */

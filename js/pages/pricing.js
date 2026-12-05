@@ -2,12 +2,14 @@ import { boot } from '../layout.js';
 import { h, icon, mount, card, tabs, dataTable, selectFilter, field, readForm, submit, modal, alertBox, errorText, spinner, confirmDialog } from '../ui.js';
 import { call } from '../api.js';
 import { money, pct, fmtDateTime, parseMoney } from '../utilities.js';
-import { can } from '../permissions.js';
+import { can, ceoDirect } from '../permissions.js';
+let ME = null;
 import { productPicker } from './inventory.js';
 
 const FLAG = { NEGATIVE_MARGIN: ['Selling below cost', 'danger'], LOW_MARGIN: ['Low margin', 'warning'], NO_COST: ['No cost yet', 'secondary'] };
 
 boot({ page: 'pricing', title: 'Pricing', any: ['pricing.request', 'pricing.approve'] }, async (main, me) => {
+  ME = me;
   const defs = [];
   if (can(me, 'inventory.cost.view')) defs.push({ id: 'margins', label: 'Margins and recommendations', icon: 'calculator', render: () => margins(me) });
   defs.push({ id: 'needed', label: 'Needs a price', icon: 'tag', render: () => needsPrice(me) });
@@ -22,14 +24,15 @@ function requestDialog(product, suggested, onDone) {
     field({ label: 'New selling price', name: 'newPrice', money: true, required: true, value: suggested || null }),
     field({ label: 'Reason', name: 'reason', required: true, max: 200, placeholder: 'For example: supplier cost increase' }));
   const err = h('div');
-  const btn = h('button', { class: 'btn btn-primary' }, 'Send for approval');
-  const m = modal({ title: 'Request a price change', body: h('div', null, f, err, h('p', { class: 'small text-muted mb-0' }, 'The price changes only after an independent approver agrees.')), footer: [btn] });
+  const direct = ceoDirect(ME);
+  const btn = h('button', { class: 'btn btn-primary' }, direct ? 'Change price now' : 'Send for approval');
+  const m = modal({ title: direct ? 'Change a selling price' : 'Request a price change', body: h('div', null, f, err, h('p', { class: 'small text-muted mb-0' }, direct ? 'The new price is used at once and kept in price history.' : 'The price changes only after an independent approver agrees.')), footer: [btn] });
   btn.addEventListener('click', async () => {
     mount(err, null);
     if (!picked) { mount(err, alertBox('Choose a product.', 'warning')); return; }
     const { values, ok } = readForm(f, { newPrice: { money: true } });
     if (!ok) return;
-    if (await submit(btn, 'pricing.request', Object.assign({ productId: picked.ProductID }, values), { success: 'Price change sent for approval.', onError: e => mount(err, alertBox(errorText(e))) })) { m.close(); onDone && onDone(); }
+    if (await submit(btn, 'pricing.request', Object.assign({ productId: picked.ProductID }, values), { success: direct ? 'Price changed.' : 'Price change sent for approval.', onError: e => mount(err, alertBox(errorText(e))) })) { m.close(); onDone && onDone(); }
   });
 }
 
@@ -44,7 +47,7 @@ function margins(me) {
         h('thead', null, h('tr', null, h('th', null, 'Product'), h('th', { class: 'text-end' }, 'Landed unit cost'), h('th', { class: 'text-end' }, 'Price now'), h('th', { class: 'text-end' }, 'Margin now'), h('th', { class: 'text-end' }, 'Recommended'), h('th', null, 'Note'), h('th'))),
         h('tbody', null, r.items.map(i => h('tr', null, h('td', null, i.ProductName, h('div', { class: 'small text-muted' }, i.SKU)), h('td', { class: 'text-end tabular' }, money(i.UnitCost)), h('td', { class: 'text-end tabular' }, money(i.SellingPrice)), h('td', { class: 'text-end tabular' }, pct(i.MarginPercent)), h('td', { class: 'text-end tabular fw-semibold' }, i.RecommendedPrice ? money(i.RecommendedPrice) : '–'),
           h('td', null, i.Flag ? h('span', { class: `badge text-bg-${FLAG[i.Flag][1]}` }, FLAG[i.Flag][0]) : null, i.CostChangePercent ? h('div', { class: 'small text-muted' }, `Last cost change ${i.CostChangePercent > 0 ? '+' : ''}${i.CostChangePercent}%`) : null),
-          h('td', { class: 'text-end' }, can(me, 'pricing.request') && i.RecommendedPrice && i.RecommendedPrice !== i.SellingPrice ? h('button', { class: 'btn btn-sm btn-outline-primary', onclick: () => requestDialog({ ProductID: i.ProductID, ProductName: i.ProductName, SellingPrice: i.SellingPrice }, i.RecommendedPrice, load) }, 'Request change') : null)))))));
+          h('td', { class: 'text-end' }, can(me, 'pricing.request') && i.RecommendedPrice && i.RecommendedPrice !== i.SellingPrice ? h('button', { class: 'btn btn-sm btn-outline-primary', onclick: () => requestDialog({ ProductID: i.ProductID, ProductName: i.ProductName, SellingPrice: i.SellingPrice }, i.RecommendedPrice, load) }, ceoDirect(me) ? 'Change price' : 'Request change') : null)))))));
     } catch (e) { mount(box, alertBox(errorText(e))); }
   }
   target.addEventListener('change', load);
@@ -56,10 +59,10 @@ function requests(me) {
   const table = dataTable({
     search: false,
     filters: [selectFilter('status', 'Status', [{ value: 'Pending', label: 'Waiting for approval' }, { value: '', label: 'All' }, { value: 'Approved', label: 'Approved' }, { value: 'Rejected', label: 'Rejected' }, { value: 'Initial', label: 'Initial prices' }], 'Pending')],
-    toolbar: can(me, 'pricing.request') ? h('button', { class: 'btn btn-primary ms-auto', onclick: () => requestDialog(null, null, () => table.refresh()) }, icon('plus-lg', 'me-1'), 'Request price change') : null,
+    toolbar: can(me, 'pricing.request') ? h('button', { class: 'btn btn-primary ms-auto', onclick: () => requestDialog(null, null, () => table.refresh()) }, icon('plus-lg', 'me-1'), ceoDirect(me) ? 'Change a price' : 'Request price change') : null,
     load: p => call('pricing.list', p),
     columns: [{ key: 'RequestedAt', label: 'Requested', type: 'datetime' }, { key: 'ProductName', label: 'Product' }, { key: 'OldPrice', label: 'From', type: 'money', align: 'end' }, { key: 'NewPrice', label: 'To', type: 'money', align: 'end' }, { key: 'Reason', label: 'Reason', hideSm: true }, { key: 'RequestedByName', label: 'By', hideSm: true }, { key: 'ApprovedByName', label: 'Decided by', hideSm: true }, { key: 'Status', label: 'Status', type: 'badge' }],
-    rowActions: r => r.CanApprove ? [h('button', { class: 'btn btn-sm btn-success me-1', onclick: () => decide(r, 'approve') }, 'Approve'), h('button', { class: 'btn btn-sm btn-outline-danger', onclick: () => decide(r, 'reject') }, 'Reject')] : (r.Status === 'Pending' ? h('span', { class: 'small text-muted' }, 'Needs another approver') : null),
+    rowActions: r => r.CanApprove ? [h('button', { class: 'btn btn-sm btn-success me-1', onclick: () => decide(r, 'approve') }, 'Approve'), h('button', { class: 'btn btn-sm btn-outline-danger', onclick: () => decide(r, 'reject') }, 'Reject')] : (r.Status === 'Pending' ? h('span', { class: 'small text-muted' }, 'Waiting for the CEO') : null),
     empty: { title: 'No price change requests' }
   });
   async function decide(r, decision) {

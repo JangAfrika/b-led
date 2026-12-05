@@ -1,12 +1,12 @@
 import { boot } from '../layout.js';
-import { h, icon, mount, card, stat, spinner, alertBox, errorText, emptyState, badge, loadChart, chartColors, modal } from '../ui.js';
+import { h, icon, mount, card, stat, spinner, alertBox, errorText, emptyState, badge, loadChart, chartColors, modal, field, readForm, submit, confirmDialog } from '../ui.js';
 import { call } from '../api.js';
 import { onDataChange } from '../live.js';
-import { money, num, pct, fmtDate, fmtDateTime, todayKey, monthStartKey, daysAgoKey } from '../utilities.js';
+import { money, parseMoney, num, pct, fmtDate, fmtDateTime, todayKey, monthStartKey, daysAgoKey } from '../utilities.js';
 import { can } from '../permissions.js';
 import { receiptNode } from '../../components/receipt.js';
 
-const LIVE_DASHBOARD_MS = 60000;
+const LIVE_DASHBOARD_MS = 3000;
 
 boot({ page: 'dashboard', title: 'Dashboard', any: ['sales.view', 'finance.view'] }, async (main, me) => {
   const periodSel = h('select', { class: 'form-select form-select-sm w-auto', 'aria-label': 'Period' },
@@ -28,7 +28,7 @@ boot({ page: 'dashboard', title: 'Dashboard', any: ['sales.view', 'finance.view'
     if (mine !== seq) return;
     const parts = [];
     if (d.ceo) parts.push(ceoView(d.ceo, periodSel));
-    if (d.staff) parts.push(staffView(d.staff, me, !!d.ceo));
+    if (d.staff) parts.push(staffView(d.staff, me, !!d.ceo, () => load(true)));
     mount(body, h('div', { class: 'stack' }, parts));
     if (d.ceo) drawMonths(d.ceo.months);
   }
@@ -123,7 +123,7 @@ function ceoView(c, periodSel) {
         { actions: h('a', { href: 'analytics.html', class: 'btn btn-sm btn-outline-primary' }, 'Analytics') })));
 }
 
-function staffView(s, me, compact) {
+function staffView(s, me, compact, reload) {
   const quick = [
     can(me, 'sales.create') && ['sales.html', 'cart-plus', 'New sale'],
     can(me, 'supplies.receive') && ['supplies.html#open', 'truck', 'Receive delivery'],
@@ -135,6 +135,7 @@ function staffView(s, me, compact) {
   const cash = s.cash;
   return h('div', { class: 'stack' },
     compact ? h('h2', { class: 'h5 mt-2 mb-0' }, 'Shop floor today') : null,
+    !compact ? monthlyReportAlert(s.monthlyReport) : null,
     !compact && quick.length ? h('div', { class: 'quick-grid' }, quick.map(([href, ic, label]) => h('a', { class: 'quick-item text-decoration-none d-flex align-items-center gap-2', href }, h('span', { class: 'stat-icon tone-primary' }, icon(ic)), h('span', { class: 'fw-semibold' }, label)))) : null,
     h('div', { class: 'stat-grid' },
       stat("Today's sales", money(s.todaySalesAmount), { iconName: 'receipt', hint: `${num(s.todaySalesCount)} sale(s)`, href: 'sales.html#history' }),
@@ -143,6 +144,7 @@ function staffView(s, me, compact) {
       stat('Low / out of stock', `${num(s.lowStock)} / ${num(s.outOfStock)}`, { iconName: 'exclamation-triangle', tone: s.outOfStock ? 'danger' : 'warning', href: 'inventory.html' }),
       cash ? stat('My cash drawer', cash.open ? money(cash.expected) : 'Closed', { iconName: 'cash-coin', tone: cash.open ? 'success' : 'warning', hint: cash.open ? 'Expected cash in drawer' : 'Open it before taking cash', href: 'payments.html#cash' }) : null,
       s.tasks.refundsToPay ? stat('Refunds to pay', num(s.tasks.refundsToPay), { iconName: 'arrow-counterclockwise', tone: 'warning', href: 'returns.html#requests' }) : null),
+    cash && !compact ? cashDrawerCard(cash, reload) : null,
     h('div', { class: 'grid-2' },
       card('Stock alerts', s.stockAlerts.length ? h('ul', { class: 'list-group list-group-flush' }, s.stockAlerts.map(a => h('li', { class: 'list-group-item d-flex justify-content-between align-items-center gap-2' }, h('span', null, a.ProductName, h('div', { class: 'small text-muted' }, `${a.SKU}${a.LocationName ? ' · ' + a.LocationName : ''}`)), h('span', { class: 'd-flex gap-2 align-items-center' }, h('span', { class: 'tabular fw-semibold' }, num(a.QuantityOnHand)), badge(a.StockStatus)))))
         : emptyState('Stock levels are fine'), { actions: h('a', { class: 'btn btn-sm btn-outline-primary', href: 'inventory.html' }, 'All stock') }),
@@ -150,6 +152,58 @@ function staffView(s, me, compact) {
         : emptyState('No sales yet today'), { actions: h('a', { class: 'btn btn-sm btn-outline-primary', href: 'sales.html#history' }, 'All sales') })),
     s.pendingReceiving.length && can(me, 'supplies.receive') ? card('Deliveries waiting to be received', h('ul', { class: 'list-group list-group-flush' }, s.pendingReceiving.map(p => h('li', { class: 'list-group-item d-flex justify-content-between align-items-center gap-2' }, h('span', null, p.SupplierName, h('div', { class: 'small text-muted' }, `${p.PurchaseNumber} · invoice ${p.InvoiceNumber} · ${fmtDate(p.PurchaseDate)}`)), badge(p.Status)))),
       { actions: h('a', { class: 'btn btn-sm btn-outline-primary', href: 'supplies.html#open' }, 'Receive') }) : null);
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monthName = (p) => `${MONTHS[Number(p.slice(5, 7)) - 1]} ${p.slice(0, 4)}`;
+/** v1.7: reminder to submit last month's report, and any report the CEO sent back. */
+function monthlyReportAlert(m) {
+  if (!m || (!m.due && !m.returned.length)) return null;
+  const go = h('a', { class: 'btn btn-sm btn-warning ms-auto', href: 'monthly-reports.html' }, icon('calendar-check', 'me-1'), m.due ? 'Make the report' : 'Open reports');
+  return h('div', { class: 'alert ' + (m.due ? 'alert-danger' : 'alert-warning') + ' d-flex flex-wrap align-items-center gap-2 mb-0', role: 'alert' },
+    h('div', null,
+      m.due ? h('div', null, h('strong', null, `Your monthly report for ${monthName(m.period)} is due.`), m.blocksSales ? ' You cannot make sales until you submit it.' : ' Submit it for the CEO to review.') : null,
+      m.returned.map(r => h('div', null, h('strong', null, `The CEO sent back your ${monthName(r.period)} report: `), r.comment))),
+    go);
+}
+
+/** v1.7: the user's own cash drawer, with Open / Close right on the dashboard. */
+function cashDrawerCard(c, reload) {
+  const row = (label, value, strong) => h('div', { class: 'd-flex justify-content-between py-1' }, h('span', { class: 'text-muted' }, label), h('span', { class: 'tabular' + (strong ? ' fw-bold fs-5' : ' fw-semibold') }, value));
+  if (!c.open) {
+    const btn = h('button', { class: 'btn btn-success btn-lg w-100' }, icon('unlock', 'me-2'), 'Open cash drawer');
+    btn.addEventListener('click', () => {
+      const f = h('form', null, field({ label: 'Cash in the drawer now', name: 'openingBalance', money: true, required: true, help: 'Count the notes and coins before you start selling.' }));
+      const go = h('button', { class: 'btn btn-success' }, 'Open drawer');
+      const err = h('div');
+      const m = modal({ title: 'Open your cash drawer', body: h('div', null, f, err), footer: [go] });
+      const run = async (e) => { e && e.preventDefault(); const { values, ok } = readForm(f, { openingBalance: { money: true } }); if (!ok) return; if (await submit(go, 'cash.open', values, { success: 'Cash drawer opened.', onError: x => mount(err, alertBox(errorText(x))) })) { m.close(); reload(); } };
+      go.addEventListener('click', run); f.addEventListener('submit', run);
+    });
+    return card('My cash drawer', h('div', { class: 'stack' }, h('div', { class: 'd-flex align-items-center gap-2' }, badge('Closed'), h('span', { class: 'text-muted' }, 'Open it before taking cash from customers.')), btn));
+  }
+  const s = c.session;
+  const btn = h('button', { class: 'btn btn-outline-danger btn-lg w-100' }, icon('lock', 'me-2'), 'Close cash drawer');
+  btn.addEventListener('click', () => {
+    const f = h('form', null, field({ label: 'Cash you counted', name: 'actualClosingBalance', money: true, required: true, help: `Count everything in the drawer. The system expects ${money(c.expected)}.` }));
+    const go = h('button', { class: 'btn btn-danger' }, 'Close drawer');
+    const err = h('div');
+    const m = modal({ title: 'Close your cash drawer', body: h('div', null, f, err), footer: [go] });
+    const run = async (e) => {
+      e && e.preventDefault();
+      const { values, ok } = readForm(f, { actualClosingBalance: { money: true } });
+      if (!ok) return;
+      const diff = values.actualClosingBalance - c.expected;
+      m.close();
+      if (!await confirmDialog({ title: 'Close your cash drawer?', body: h('div', null, h('p', null, `Expected: ${money(c.expected)}. Counted: ${money(values.actualClosingBalance)}.`), h('p', { class: diff === 0 ? 'text-success fw-semibold' : 'text-danger fw-semibold' }, diff === 0 ? 'The drawer balances.' : `Difference: ${money(diff, { signed: true })}. It will be recorded for the CEO.`)), confirmText: 'Close drawer', danger: diff !== 0 })) return;
+      if (await submit(h('button'), 'cash.close', values, { success: 'Cash drawer closed.' })) reload();
+    };
+    go.addEventListener('click', run); f.addEventListener('submit', run);
+  });
+  return card('My cash drawer', h('div', { class: 'stack' },
+    h('div', { class: 'd-flex align-items-center gap-2' }, badge('Open'), h('span', { class: 'text-muted small' }, `Opened ${fmtDateTime(s.OpeningDateTime)}`)),
+    h('div', null, row('Opening cash', money(s.OpeningBalance)), row('Cash taken', money(c.cashIn)), row('Cash paid out', money(c.cashOut)), row('Should be in the drawer', money(c.expected), true)),
+    btn));
 }
 
 async function showReceipt(id) {

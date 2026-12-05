@@ -3,7 +3,7 @@ import { h, icon, mount, card, spinner, alertBox, errorText, submit, modal, empt
 import { call } from '../api.js';
 import { money, fmtDateTime } from '../utilities.js';
 
-const TYPE = { RETURN: ['Customer returns', 'arrow-counterclockwise'], ADJUSTMENT: ['Stock adjustments and count differences', 'sliders'], PRICE: ['Price changes', 'tags'], EXPENSE: ['Expenses', 'receipt'], SUPPLIER_RETURN: ['Supplier returns and claims', 'truck'], PERMISSION_GRANT: ['Permission grants', 'key'], BACKUP_RESTORE: ['Backup restores', 'database-exclamation'], SETTING_CHANGE: ['Policy setting changes', 'gear'] };
+const TYPE = { RETURN: ['Customer returns', 'arrow-counterclockwise'], ADJUSTMENT: ['Stock adjustments and count differences', 'sliders'], PRICE: ['Price changes', 'tags'], EXPENSE: ['Expenses', 'receipt'], SUPPLIER_RETURN: ['Supplier returns and claims', 'truck'], PERMISSION_GRANT: ['Permission grants', 'key'], BACKUP_RESTORE: ['Backup restores', 'database-exclamation'], SETTING_CHANGE: ['Policy setting changes', 'gear'], MONTHLY_REPORT: ['Monthly reports', 'calendar-check'] };
 
 boot({ page: 'approvals', title: 'Approvals', any: ['approvals.review'] }, async (main) => {
   const box = h('div', null, spinner());
@@ -18,7 +18,8 @@ boot({ page: 'approvals', title: 'Approvals', any: ['approvals.review'] }, async
       h('ul', { class: 'list-group list-group-flush' }, groups[t].map(i => h('li', { class: 'list-group-item d-flex flex-wrap justify-content-between gap-3 align-items-center' },
         h('div', { class: 'min-w-0' }, h('div', { class: 'fw-semibold' }, i.title), h('div', { class: 'small' }, i.detail), h('div', { class: 'small text-muted' }, `Requested by ${i.requestedBy} · ${fmtDateTime(i.requestedAt)}`)),
         h('div', { class: 'd-flex align-items-center gap-2' }, i.amount !== null && i.amount !== undefined ? h('span', { class: 'fw-semibold tabular me-2' }, money(i.amount)) : null,
-          i.canDecide ? [h('button', { class: 'btn btn-success btn-sm', onclick: () => decide(i, 'approve') }, icon('check-lg', 'me-1'), 'Approve'), h('button', { class: 'btn btn-outline-danger btn-sm', onclick: () => decide(i, 'reject') }, 'Reject')]
+          i.type === 'MONTHLY_REPORT' ? h('a', { class: 'btn btn-primary btn-sm', href: 'monthly-reports.html' }, icon('eye', 'me-1'), 'Open and review')
+          : i.canDecide ? [h('button', { class: 'btn btn-success btn-sm', onclick: () => decide(i, 'approve') }, icon('check-lg', 'me-1'), 'Approve'), h('button', { class: 'btn btn-outline-danger btn-sm', onclick: () => decide(i, 'reject') }, 'Reject')]
             : h('span', { class: 'small text-muted' }, i.ownRequest ? 'Your request: another approver must decide' : 'Not yours to decide')))))))));
   }
   function decide(i, decision) {
