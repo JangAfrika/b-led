@@ -13,7 +13,7 @@ export function getToken() { return session.get('bled.token'); }
 export function setToken(t) { if (t) session.set('bled.token', t); else session.del('bled.token'); }
 
 async function transport(body) {
-  if (!CONFIG.API_URL) throw new ApiError('NOT_CONFIGURED', 'The app is not connected to its server yet. The administrator must put the Apps Script web app URL in js/config.js.');
+  if (!CONFIG.API_URL) throw new ApiError('NOT_CONFIGURED', 'Server is not connected. Check your network connection.');
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), CONFIG.REQUEST_TIMEOUT_MS);
   try {
