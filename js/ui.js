@@ -196,10 +196,10 @@ export function combobox({ label, required, placeholder = 'Type to search…', s
 /* ------------------------------------------------------------------ badges & cells */
 const BADGE = {
   OK: 'success', Completed: 'success', Approved: 'success', Received: 'success', Active: 'success', Posted: 'success', Matched: 'success', Reviewed: 'success', Refunded: 'success', COMMITTED: 'success', Closed: 'secondary', Open: 'primary',
-  LOW: 'warning', Pending: 'warning', PartiallyReceived: 'warning', AwaitingApproval: 'warning', Ordered: 'info', PartPaid: 'warning', WARN: 'warning',
+  LOW: 'warning', Pending: 'warning', Submitted: 'warning', Returned: 'danger', Replaced: 'secondary', PartiallyReceived: 'warning', AwaitingApproval: 'warning', Ordered: 'info', PartPaid: 'warning', WARN: 'warning',
   OUT: 'danger', Rejected: 'danger', Suspended: 'danger', Disabled: 'danger', FAIL: 'danger', Revoked: 'secondary', Expired: 'secondary', Cancelled: 'secondary', Inactive: 'secondary'
 };
-const BADGE_LABEL = { OK: 'In stock', LOW: 'Low stock', OUT: 'Out of stock', PartiallyReceived: 'Part received', AwaitingApproval: 'Awaiting approval', PartPaid: 'Part paid' };
+const BADGE_LABEL = { Submitted: 'Waiting for CEO', Returned: 'Sent back', OK: 'In stock', LOW: 'Low stock', OUT: 'Out of stock', PartiallyReceived: 'Part received', AwaitingApproval: 'Awaiting approval', PartPaid: 'Part paid' };
 export function badge(status) {
   return h('span', { class: `badge rounded-pill text-bg-${BADGE[status] || 'secondary'}` }, BADGE_LABEL[status] || words(status));
 }

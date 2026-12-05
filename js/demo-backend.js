@@ -130,8 +130,16 @@ var __MOCK = (function () {
     state.writeCount = (state.writeCount || 0) + 1;
     return this;
   };
+  Range.prototype.clearContent = function () {
+    for (var i = 0; i < this.nr; i++) { var row = this.s.data[this.r - 1 + i]; if (row) for (var j = 0; j < this.nc; j++) row[this.c - 1 + j] = ''; }
+    return this;
+  };
   Range.prototype.setNumberFormat = function () { return this; };
   Range.prototype.setFontWeight = function () { return this; };
+  Range.prototype.setFontSize = function () { return this; };
+  Range.prototype.setFontColor = function () { return this; };
+  Range.prototype.setBackground = function () { return this; };
+  Range.prototype.setValue = function (v) { return this.setValues([[v]]); };
 
   function Sheet(name, data) { this.name = name; this.data = data || []; }
   Sheet.prototype.getName = function () { return this.name; };
@@ -146,6 +154,7 @@ var __MOCK = (function () {
   Sheet.prototype.getDataRange = function () { return new Range(this, 1, 1, Math.max(this.getLastRow(), 1), Math.max(this.getLastColumn(), 1)); };
   Sheet.prototype.appendRow = function (row) { var r = this.getLastRow() + 1; this.getRange(r, 1, 1, row.length).setValues([row]); return this; };
   Sheet.prototype.setFrozenRows = function () { return this; };
+  Sheet.prototype.insertImage = function (blob, col, row) { (this.images = this.images || []).push({ type: blob.getContentType ? blob.getContentType() : blob.type, col: col, row: row, size: (blob.getBytes ? blob.getBytes() : blob.bytes || []).length }); return {}; };
   Sheet.prototype.clearContents = function () { this.data = []; return this; };
   Sheet.prototype.insertColumnsAfter = function () { return this; };
 
@@ -345,6 +354,9 @@ function approvalsInbox(ctx) {
     var item = { type: a.RequestType, id: a.ApprovalID, title: title, detail: a.Note || '', amount: null, requestedBy: users[a.RequestedBy] || a.RequestedBy, requestedAt: a.RequestedAt, canDecide: can(ctx, 'approvals.review') && a.RequestedBy !== ctx.user.UserID && !(a.RequestType === 'PERMISSION_GRANT' && a.TargetID === ctx.user.RoleID) };
     items.push(item);
   });
+  if (can(ctx, 'finance.view')) DB.find('MONTHLY_REPORTS', function (r) { return r.Status === 'Submitted'; }).forEach(function (r) {
+    add('MONTHLY_REPORT', r.ReportID, 'Monthly report for ' + r.Period, r.SalesCount + ' sale(s), ' + r.StockUnits + ' unit(s) left in stock' + (r.StaffNote ? '. ' + r.StaffNote : ''), r.NetSales, r.SubmittedBy, r.SubmittedAt, 'finance.view');
+  });
   items.forEach(function (i) { if (i.amount !== null && !can(ctx, 'inventory.cost.view') && (i.type === 'SUPPLIER_RETURN')) i.amount = null; });
   return { items: items.sort(function (a, b) { return String(a.requestedAt).localeCompare(String(b.requestedAt)); }), counts: pendingApprovalCounts() };
 }
@@ -355,13 +367,14 @@ function approvalsReview(ctx, data) {
 }
 
 function approvalsDecide(ctx, data) {
-  var type = V.oneOf(data, 'type', ['RETURN', 'ADJUSTMENT', 'PRICE', 'EXPENSE', 'SUPPLIER_RETURN', 'PERMISSION_GRANT', 'BACKUP_RESTORE', 'SETTING_CHANGE'], { required: true });
+  var type = V.oneOf(data, 'type', ['RETURN', 'ADJUSTMENT', 'PRICE', 'EXPENSE', 'SUPPLIER_RETURN', 'MONTHLY_REPORT', 'PERMISSION_GRANT', 'BACKUP_RESTORE', 'SETTING_CHANGE'], { required: true });
   var id = V.str(data, 'id', { required: true });
   var decision = V.oneOf(data, 'decision', ['approve', 'reject'], { required: true });
   if (type === 'RETURN') { requirePerm(ctx, 'returns.approve'); return returnsApprove(ctx, { returnId: id, decision: decision, note: data.note }); }
   if (type === 'ADJUSTMENT') { requirePerm(ctx, 'adjustments.approve'); return adjustmentsApprove(ctx, { adjustmentId: id, decision: decision }); }
   if (type === 'PRICE') { requirePerm(ctx, 'pricing.approve'); return pricingApprove(ctx, { priceChangeId: id, decision: decision }); }
   if (type === 'EXPENSE') { requirePerm(ctx, 'expenses.approve'); return expensesApprove(ctx, { expenseId: id, decision: decision }); }
+  if (type === 'MONTHLY_REPORT') { requirePerm(ctx, 'finance.view'); return monthlyReportsReview(ctx, { reportId: id, decision: decision === 'approve' ? 'approve' : 'return', comment: data.note }); }
   if (type === 'SUPPLIER_RETURN') return supplierReturnsDecide(ctx, { supplierReturnId: id, decision: decision });
   requirePerm(ctx, 'approvals.review');
   var a = DB.get('APPROVAL_REQUESTS', id);
@@ -817,6 +830,155 @@ function scheduledMaintenance() {
   } finally { lock.releaseLock(); }
 }
 
+// ---- backend/Branding.gs
+/**
+ * Barcelona LED logo (300 x 134 JPEG), put on files the server saves, such as reports saved to the Reports folder.
+ * Same picture as frontend/assets/bled-logo.jpg.
+ */
+var BLED_LOGO_JPEG_BASE64 = [
+  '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',
+  'fSdwixuTday6LstlDUpbTM1B5c6ULTgoSsAIB/ypSfrhXabw2HPqUzQMLpck0oIII8yt5EEEECEQQQQIRGs7RrIod9UP3MrLKgUErl5hrAdYXjik+nrB3H7I',
+  'IIk1zmHeabFcc0OFjyU7XJyeLjpswfIq7SZqWUo6FPBxpePSkJUP4xiPeNuz5xon3zv5cEEeghqZHMBJWLJBGHEAI9427PnGiffO/lwe8bdnzjRPvnfy4IIt',
+  'x36qvBZoj3jbs+caJ987+XB7xt2fONE++d/Lgggx36owWaI9427PnGiffO/lwe8bdnzjRPvnfy4IIMd+qMFmiPeNuz5xon3zv5cHvG3Z840T7538uCCDHfqj',
+  'BZoj3jbs+caJ987+XB7xt2fONE++d/Lgggx36owWaI9427PnGiffO/lwe8bdnzjRPvnfy4IIMd+qMFmiPeNuz5xon3zv5cHvG3Z840T7538uCCDHfqjBZoj3',
+  'jbs+caJ987+XB7xt2fONE++d/Lgggx36owWaI9427PnGiffO/lwe8bdnzjRPvnfy4IIMd+qMFmiPeNuz5xon3zv5cHvG3Z840T7538uCCDHfqjBZoj3jbs+c',
+  'aJ987+XB7xt2fONE++d/Lgggx36owWaI9427PnGiffO/lwe8bdnzjRPvnfy4IIMd+qMFmiPeNuz5xon3zv5cco2F3atYSKjRBk4/TO/lwQQY79UYTNEztmnJ',
+  '6kaRUGapdk+zVXWVBbcmyghjUOBWVb1/RgDz5h7gYGBBBGBUzPleS83WzBEyNn0hf//Z'
+].join('');
+
+function logoBlob() {
+  return Utilities.newBlob(Utilities.base64Decode(BLED_LOGO_JPEG_BASE64), 'image/jpeg', 'bled-logo.jpg');
+}
+
 // ---- backend/Config.gs
 /**
  * Server configuration. Values live in Script Properties (Project Settings > Script properties).
@@ -986,6 +1148,7 @@ var CATEGORY_SEED = ['Bulbs', 'Tubes', 'Panels', 'Strips', 'Floodlights', 'Stree
  */
 var CACHED_TABLES = { SETTINGS: 1, ROLES: 1, PERMISSIONS: 1, ROLE_PERMISSIONS: 1, USERS: 1, USER_SESSIONS: 1, CATEGORIES: 1, LOCATIONS: 1, EXPENSE_CATEGORIES: 1, SUPPLIERS: 1, PRODUCTS: 1 };
 var TABLE_CACHE_SECONDS = 600;
+var AUTO_CREATE_TABLES = { MONTHLY_REPORTS: 1, STOCK_CLOSINGS: 1, CONVERSATIONS: 1, CONVERSATION_MEMBERS: 1, MESSAGES: 1 };
 
 var DB = {
   _ss: null,
@@ -1026,6 +1189,13 @@ var DB = {
 
   sheet: function (table) {
     var sh = DB.ss().getSheetByName(table);
+    if (!sh && AUTO_CREATE_TABLES[table]) {
+      // v1.7 tables are new and empty, so they are created on first use. Nothing existing is touched.
+      sh = DB.ss().insertSheet(table);
+      sh.getRange(1, 1, 1, SCHEMA[table].length).setValues([SCHEMA[table]]);
+      sh.getRange(1, 1, Math.max(sh.getMaxRows(), 2), SCHEMA[table].length).setNumberFormat('@');
+      sh.setFrozenRows(1);
+    }
     if (!sh) fail('SCHEMA', 'The database is missing the ' + table + ' sheet. Ask the administrator to run the database initialiser.');
     return sh;
   },
@@ -1297,7 +1467,7 @@ function expensesList(ctx, data) {
     return U.inRange(e.ExpenseDate, data.from, data.to) && (!data.status || e.Status === data.status) && (!data.categoryId || e.ExpenseCategoryID === data.categoryId) && U.textMatch(e, data.q, ['Description']);
   }).slice().reverse().map(function (e) {
     var o = U.clean(e); o.CategoryName = cats[e.ExpenseCategoryID] || ''; o.RecordedByName = users[e.RecordedBy] || ''; o.ApprovedByName = users[e.ApprovedBy] || '';
-    o.CanApprove = e.Status === 'Pending' && can(ctx, 'expenses.approve') && e.RecordedBy !== ctx.user.UserID; return o;
+    o.CanApprove = e.Status === 'Pending' && can(ctx, 'expenses.approve') && (e.RecordedBy !== ctx.user.UserID || ctx.user.RoleID === 'CEO'); return o;
   });
   var page = U.paginate(rows, data);
   page.totals = { approved: U.sum(rows.filter(function (r) { return r.Status === 'Approved'; }), 'Amount'), pending: U.sum(rows.filter(function (r) { return r.Status === 'Pending'; }), 'Amount') };
@@ -1585,7 +1755,8 @@ function pendingApprovalCounts() {
     prices: DB.find('PRICE_HISTORY', function (r) { return r.Status === 'Pending'; }).length,
     expenses: DB.find('EXPENSES', function (r) { return r.Status === 'Pending'; }).length,
     supplierReturns: DB.find('SUPPLIER_RETURNS', function (r) { return r.Status === 'Pending'; }).length,
-    permissionGrants: DB.find('APPROVAL_REQUESTS', function (r) { return r.Status === 'Pending'; }).length
+    permissionGrants: DB.find('APPROVAL_REQUESTS', function (r) { return r.Status === 'Pending'; }).length,
+    monthlyReports: DB.find('MONTHLY_REPORTS', function (r) { return r.Status === 'Submitted'; }).length
   };
 }
 
@@ -1640,7 +1811,8 @@ function buildDashboard(ctx, data, today) {
         myPendingRequests: DB.find('STOCK_ADJUSTMENTS', function (a) { return a.Status === 'Pending' && a.RequestedBy === ctx.user.UserID; }).length + DB.find('SALES_RETURNS', function (r) { return r.Status === 'Pending' && r.RequestedBy === ctx.user.UserID; }).length,
         openDeliveries: openPurchases.length
       },
-      cash: can(ctx, 'cash.operate') ? cashCurrent(ctx) : null
+      cash: can(ctx, 'cash.operate') ? cashCurrent(ctx) : null,
+      monthlyReport: monthlyReportStatus(ctx)
     };
     out.sections.push('staff');
   }
@@ -1910,6 +2082,480 @@ function doGet() {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+// ---- backend/Messages.gs
+/**
+ * v1.7 Communication (owner's request, 05/12/2026).
+ *   Direct messages between two users, groups of 3 or more people (creator + 2 or more others) with a required name,
+ *   and one Announcements channel that every user reads. All conversations show in one inbox.
+ *   A sender may edit or delete their own message for MESSAGE_EDIT_MINUTES after sending; after that it is fixed.
+ *   The group creator may rename the group and add or remove people. Removed people lose access to the group.
+ * Any signed-in user can use messages; none of this touches business data.
+ */
+
+var MESSAGE_EDIT_MINUTES = 10;
+var MESSAGE_MAX_CHARS = 2000;
+var ANNOUNCEMENTS_ID = 'ANNOUNCEMENTS';
+
+/** v1.7.2 (owner's rule): only the CEO and the System Administrator post announcements. Everyone reads them. */
+function canAnnounce(ctx) { return ctx.user.RoleID === 'CEO' || ctx.user.RoleID === 'SYSTEM_ADMIN'; }
+
+function msgActiveUsers() {
+  var m = {};
+  DB.all('USERS').forEach(function (u) { if (u.Status === 'Active') m[u.UserID] = u; });
+  return m;
+}
+
+function membershipsOf(userId) {
+  return DB.find('CONVERSATION_MEMBERS', function (m) { return m.UserID === userId && !m.RemovedAt; });
+}
+
+function activeMembers(conversationId) {
+  return DB.find('CONVERSATION_MEMBERS', function (m) { return m.ConversationID === conversationId && !m.RemovedAt; });
+}
+
+function ensureAnnouncements() {
+  var a = DB.get('CONVERSATIONS', ANNOUNCEMENTS_ID);
+  if (!a) a = DB.insert('CONVERSATIONS', { ConversationID: ANNOUNCEMENTS_ID, Type: 'ANNOUNCEMENT', Name: 'Announcements', CreatedBy: 'SYSTEM', CreatedAt: U.nowIso(), DirectKey: '', LastMessageAt: '', Status: 'Active' });
+  return a;
+}
+
+/** The conversation, if this user may read it; otherwise NOT_FOUND. */
+function conversationFor(ctx, id) {
+  if (id === ANNOUNCEMENTS_ID) return DB.get('CONVERSATIONS', ANNOUNCEMENTS_ID) || { ConversationID: ANNOUNCEMENTS_ID, Type: 'ANNOUNCEMENT', Name: 'Announcements', LastMessageAt: '' };
+  var c = DB.get('CONVERSATIONS', id);
+  if (!c || c.Status !== 'Active') fail('NOT_FOUND', 'Conversation not found.');
+  var me = DB.first('CONVERSATION_MEMBERS', function (m) { return m.ConversationID === id && m.UserID === ctx.user.UserID && !m.RemovedAt; });
+  if (!me) fail('NOT_FOUND', 'Conversation not found.');
+  return c;
+}
+
+function readMarker(conversationId, userId) {
+  return DB.first('CONVERSATION_MEMBERS', function (m) { return m.ConversationID === conversationId && m.UserID === userId; });
+}
+
+function messagesPeople(ctx) {
+  var users = msgActiveUsers(), roles = {};
+  DB.all('ROLES').forEach(function (r) { roles[r.RoleID] = r.RoleName; });
+  return { items: Object.keys(users).filter(function (id) { return id !== ctx.user.UserID; }).map(function (id) {
+    return { userId: id, name: users[id].FullName, role: roles[users[id].RoleID] || users[id].RoleID };
+  }).sort(function (a, b) { return a.name.localeCompare(b.name); }) };
+}
+
+function messagesInbox(ctx) {
+  var me = ctx.user.UserID, names = userNameMap();
+  var mine = membershipsOf(me), byConv = {};
+  mine.forEach(function (m) { byConv[m.ConversationID] = m; });
+  var annRead = readMarker(ANNOUNCEMENTS_ID, me);
+  var convs = DB.find('CONVERSATIONS', function (c) { return c.Status === 'Active' && (c.ConversationID === ANNOUNCEMENTS_ID || byConv[c.ConversationID]); });
+  if (!convs.some(function (c) { return c.ConversationID === ANNOUNCEMENTS_ID; })) convs.push({ ConversationID: ANNOUNCEMENTS_ID, Type: 'ANNOUNCEMENT', Name: 'Announcements', LastMessageAt: '' });
+  var last = {}, unread = {}, ids = {};
+  convs.forEach(function (c) { ids[c.ConversationID] = true; });
+  var readAt = function (id) { var m = id === ANNOUNCEMENTS_ID ? annRead : byConv[id]; return (m && m.LastReadAt) || ''; };
+  var members = {};
+  DB.all('CONVERSATION_MEMBERS').forEach(function (m) { if (ids[m.ConversationID] && !m.RemovedAt) (members[m.ConversationID] = members[m.ConversationID] || []).push(m.UserID); });
+  DB.all('MESSAGES').forEach(function (x) {
+    if (!ids[x.ConversationID]) return;
+    if (!last[x.ConversationID] || String(x.SentAt) > String(last[x.ConversationID].SentAt)) last[x.ConversationID] = x;
+    if (x.SenderID !== me && !x.DeletedAt && String(x.SentAt) > readAt(x.ConversationID)) unread[x.ConversationID] = (unread[x.ConversationID] || 0) + 1;
+  });
+  var items = convs.map(function (c) {
+    var id = c.ConversationID, l = last[id], others = (members[id] || []).filter(function (u) { return u !== me; });
+    var title = c.Type === 'DIRECT' ? (names[others[0]] || 'Former user') : c.Name;
+    return {
+      id: id, type: c.Type, title: title, createdBy: c.CreatedBy, isCreator: c.CreatedBy === me, memberCount: (members[id] || []).length,
+      otherUserId: c.Type === 'DIRECT' ? others[0] || '' : '',
+      lastAt: l ? l.SentAt : (c.CreatedAt || ''), lastSender: l ? (l.SenderID === me ? 'You' : names[l.SenderID] || '') : '',
+      lastText: l ? (l.DeletedAt ? 'Message deleted' : String(l.Body).slice(0, 120)) : '', unread: unread[id] || 0
+    };
+  });
+  items.sort(function (a, b) { return (a.type === 'ANNOUNCEMENT' ? -1 : 0) - (b.type === 'ANNOUNCEMENT' ? -1 : 0) || String(b.lastAt).localeCompare(String(a.lastAt)); });
+  return { items: items, unread: items.reduce(function (a, i) { return a + i.unread; }, 0), editMinutes: MESSAGE_EDIT_MINUTES };
+}
+
+/** Unread count only, for the menu badge. */
+function messagesUnread(ctx) {
+  return { unread: messagesInbox(ctx).unread };
+}
+
+function editableUntil(x) { return new Date(new Date(x.SentAt).getTime() + MESSAGE_EDIT_MINUTES * 60000).toISOString(); }
+
+function messageView(ctx, x, names) {
+  var mine = x.SenderID === ctx.user.UserID, until = editableUntil(x);
+  return { id: x.MessageID, senderId: x.SenderID, senderName: mine ? 'You' : (names[x.SenderID] || 'Former user'), body: x.DeletedAt ? '' : x.Body,
+    sentAt: x.SentAt, editedAt: x.EditedAt || '', deleted: !!x.DeletedAt, mine: mine, editableUntil: mine && !x.DeletedAt ? until : '' };
+}
+
+function messagesThread(ctx, data) {
+  var id = V.str(data, 'conversationId', { required: true });
+  var c = conversationFor(ctx, id), names = userNameMap(), me = ctx.user.UserID;
+  var limit = Math.min(V.int(data, 'limit', { min: 1, max: 500, default: 200 }), 500);
+  var all = DB.find('MESSAGES', function (x) { return x.ConversationID === id; }).sort(function (a, b) { return String(a.SentAt).localeCompare(String(b.SentAt)); });
+  var members = c.Type === 'ANNOUNCEMENT' ? [] : activeMembers(id).map(function (m) { return { userId: m.UserID, name: m.UserID === me ? 'You' : (names[m.UserID] || 'Former user'), isCreator: m.UserID === c.CreatedBy }; });
+  var others = members.filter(function (m) { return m.userId !== me; });
+  return {
+    id: id, type: c.Type, title: c.Type === 'DIRECT' ? (others[0] ? others[0].name : 'Former user') : c.Name,
+    createdBy: names[c.CreatedBy] || '', isCreator: c.CreatedBy === me, members: members,
+    messages: all.slice(-limit).map(function (x) { return messageView(ctx, x, names); }), more: all.length > limit,
+    editMinutes: MESSAGE_EDIT_MINUTES, serverTime: U.nowIso(), canPost: c.Type !== 'ANNOUNCEMENT' || canAnnounce(ctx)
+  };
+}
+
+function directConversation(ctx, otherId) {
+  var users = msgActiveUsers();
+  if (otherId === ctx.user.UserID) fail('VALIDATION', 'Choose someone else to message.');
+  if (!users[otherId]) fail('VALIDATION', 'That person is not an active user.');
+  var key = [ctx.user.UserID, otherId].sort().join('|');
+  var c = DB.first('CONVERSATIONS', function (x) { return x.Type === 'DIRECT' && x.DirectKey === key && x.Status === 'Active'; });
+  if (c) return c;
+  var now = U.nowIso();
+  c = DB.insert('CONVERSATIONS', { ConversationID: U.uuid(), Type: 'DIRECT', Name: '', CreatedBy: ctx.user.UserID, CreatedAt: now, DirectKey: key, LastMessageAt: '', Status: 'Active' });
+  [ctx.user.UserID, otherId].forEach(function (u) { DB.insert('CONVERSATION_MEMBERS', { MemberID: U.uuid(), ConversationID: c.ConversationID, UserID: u, AddedBy: ctx.user.UserID, AddedAt: now, RemovedAt: '', LastReadAt: u === ctx.user.UserID ? now : '' }); });
+  return c;
+}
+
+/** { conversationId, body } or { toUserId, body } for a new direct message. */
+function messagesSend(ctx, data) {
+  var body = V.str(data, 'body', { required: true, max: MESSAGE_MAX_CHARS, label: 'Message' });
+  var c;
+  if (data.toUserId) c = directConversation(ctx, V.str(data, 'toUserId', { required: true }));
+  else {
+    var id = V.str(data, 'conversationId', { required: true, label: 'Conversation' });
+    if (id === ANNOUNCEMENTS_ID) {
+      if (!canAnnounce(ctx)) fail('FORBIDDEN', 'Only the CEO and the administrator can post announcements.');
+      c = ensureAnnouncements();
+    } else c = conversationFor(ctx, id);
+  }
+  var now = U.nowIso();
+  var x = DB.insert('MESSAGES', { MessageID: U.uuid(), ConversationID: c.ConversationID, SenderID: ctx.user.UserID, Body: body, SentAt: now, EditedAt: '', DeletedAt: '' });
+  DB.update('CONVERSATIONS', c.ConversationID, { LastMessageAt: now });
+  markReadRow(ctx, c.ConversationID, now);
+  return { conversationId: c.ConversationID, message: messageView(ctx, x, userNameMap()) };
+}
+
+function ownRecentMessage(ctx, data) {
+  var x = DB.get('MESSAGES', V.str(data, 'messageId', { required: true }));
+  if (!x) fail('NOT_FOUND', 'Message not found.');
+  conversationFor(ctx, x.ConversationID);
+  if (x.SenderID !== ctx.user.UserID) fail('FORBIDDEN', 'You can only change your own messages.');
+  if (x.DeletedAt) fail('CONFLICT', 'This message was already deleted.');
+  if (Date.now() > new Date(editableUntil(x)).getTime()) fail('CONFLICT', 'Messages can only be edited or deleted within ' + MESSAGE_EDIT_MINUTES + ' minutes of sending.');
+  return x;
+}
+
+function messagesEdit(ctx, data) {
+  var x = ownRecentMessage(ctx, data);
+  var body = V.str(data, 'body', { required: true, max: MESSAGE_MAX_CHARS, label: 'Message' });
+  if (body === x.Body) return { message: messageView(ctx, x, userNameMap()) };
+  audit(ctx, 'EDIT_MESSAGE', 'MESSAGES', x.MessageID, { Body: x.Body }, { Body: body });
+  DB.update('MESSAGES', x.MessageID, { Body: body, EditedAt: U.nowIso() });
+  return { message: messageView(ctx, x, userNameMap()) };
+}
+
+function messagesDelete(ctx, data) {
+  var x = ownRecentMessage(ctx, data);
+  audit(ctx, 'DELETE_MESSAGE', 'MESSAGES', x.MessageID, { Body: x.Body }, { deleted: true });
+  DB.update('MESSAGES', x.MessageID, { Body: '', DeletedAt: U.nowIso() });
+  return { id: x.MessageID, deleted: true };
+}
+
+function markReadRow(ctx, conversationId, at) {
+  var m = readMarker(conversationId, ctx.user.UserID);
+  if (m && m.RemovedAt) return;
+  if (!m) { if (conversationId === ANNOUNCEMENTS_ID) DB.insert('CONVERSATION_MEMBERS', { MemberID: U.uuid(), ConversationID: conversationId, UserID: ctx.user.UserID, AddedBy: 'SYSTEM', AddedAt: at, RemovedAt: '', LastReadAt: at }); return; }
+  if (String(m.LastReadAt || '') < at) DB.update('CONVERSATION_MEMBERS', m.MemberID, { LastReadAt: at });
+}
+
+/** Marks a conversation read up to now. Writes only when something was unread. */
+function messagesMarkRead(ctx, data) {
+  var id = V.str(data, 'conversationId', { required: true });
+  conversationFor(ctx, id);
+  markReadRow(ctx, id, U.nowIso());
+  return { id: id };
+}
+
+function groupName(data) { return V.str(data, 'name', { required: true, max: 60, label: 'Group name' }); }
+
+function memberIds(data, users) {
+  if (!Array.isArray(data.userIds) || !data.userIds.length) fail('VALIDATION', 'Choose the people.');
+  var ids = V.array(data, 'userIds', { label: 'People', max: 100 });
+  var seen = {};
+  return ids.map(String).filter(function (id) {
+    if (seen[id]) return false; seen[id] = true;
+    if (!users[id]) fail('VALIDATION', 'One of the people you chose is not an active user.');
+    return true;
+  });
+}
+
+function groupsCreate(ctx, data) {
+  var name = groupName(data), users = msgActiveUsers();
+  var ids = memberIds(data, users).filter(function (id) { return id !== ctx.user.UserID; });
+  if (ids.length < 2) fail('VALIDATION', 'Choose at least 2 people for a group.');
+  var now = U.nowIso();
+  var c = DB.insert('CONVERSATIONS', { ConversationID: U.uuid(), Type: 'GROUP', Name: name, CreatedBy: ctx.user.UserID, CreatedAt: now, DirectKey: '', LastMessageAt: now, Status: 'Active' });
+  [ctx.user.UserID].concat(ids).forEach(function (u) { DB.insert('CONVERSATION_MEMBERS', { MemberID: U.uuid(), ConversationID: c.ConversationID, UserID: u, AddedBy: ctx.user.UserID, AddedAt: now, RemovedAt: '', LastReadAt: u === ctx.user.UserID ? now : '' }); });
+  audit(ctx, 'CREATE_GROUP', 'CONVERSATIONS', c.ConversationID, null, { name: name, members: ids.length + 1 });
+  return { id: c.ConversationID };
+}
+
+function ownGroup(ctx, data) {
+  var c = conversationFor(ctx, V.str(data, 'conversationId', { required: true }));
+  if (c.Type !== 'GROUP') fail('VALIDATION', 'This is not a group.');
+  if (c.CreatedBy !== ctx.user.UserID) fail('FORBIDDEN', 'Only the person who created the group can change it.');
+  return c;
+}
+
+function groupsRename(ctx, data) {
+  var c = ownGroup(ctx, data), name = groupName(data);
+  DB.update('CONVERSATIONS', c.ConversationID, { Name: name });
+  audit(ctx, 'RENAME_GROUP', 'CONVERSATIONS', c.ConversationID, { Name: c.Name }, { Name: name });
+  return { id: c.ConversationID, name: name };
+}
+
+function groupsAddMembers(ctx, data) {
+  var c = ownGroup(ctx, data), users = msgActiveUsers(), now = U.nowIso(), added = 0;
+  var ids = memberIds(data, users);
+  if (!ids.length) fail('VALIDATION', 'Choose someone to add.');
+  ids.forEach(function (id) {
+    var m = readMarker(c.ConversationID, id);
+    if (m && !m.RemovedAt) return;
+    if (m) DB.update('CONVERSATION_MEMBERS', m.MemberID, { RemovedAt: '', AddedBy: ctx.user.UserID, AddedAt: now });
+    else DB.insert('CONVERSATION_MEMBERS', { MemberID: U.uuid(), ConversationID: c.ConversationID, UserID: id, AddedBy: ctx.user.UserID, AddedAt: now, RemovedAt: '', LastReadAt: '' });
+    added++;
+  });
+  audit(ctx, 'ADD_GROUP_MEMBERS', 'CONVERSATIONS', c.ConversationID, null, { added: ids });
+  return { id: c.ConversationID, added: added };
+}
+
+function groupsRemoveMember(ctx, data) {
+  var c = ownGroup(ctx, data);
+  var userId = V.str(data, 'userId', { required: true });
+  if (userId === ctx.user.UserID) fail('VALIDATION', 'You created this group, so you stay in it.');
+  var m = readMarker(c.ConversationID, userId);
+  if (!m || m.RemovedAt) fail('NOT_FOUND', 'That person is not in this group.');
+  DB.update('CONVERSATION_MEMBERS', m.MemberID, { RemovedAt: U.nowIso() });
+  audit(ctx, 'REMOVE_GROUP_MEMBER', 'CONVERSATIONS', c.ConversationID, { member: userId }, null);
+  return { id: c.ConversationID, removed: userId };
+}
+
+// ---- backend/MonthlyReports.gs
+/**
+ * v1.7 Monthly reports (owner's rule, 05/12/2026).
+ * Every Sales Manager and Inventory Officer submits one report per month: sales, profit and the stock left at the end
+ * of the month. Submitting records each product's closing stock in STOCK_CLOSINGS, and the next month's report opens
+ * from that recorded closing. The CEO reads the report, approves it or sends it back, and adds a comment.
+ *
+ * Stock as of a month's end comes from the ledger: today's balance minus every movement dated after that day.
+ * A report sent back can be submitted again; the old one is kept with status Replaced.
+ */
+
+var REPORT_ROLES = ['SALES_MANAGER', 'INVENTORY_OFFICER'];
+
+function periodOf(data) {
+  var p = V.str(data, 'period', { required: true, max: 7, label: 'Month' });
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(p)) fail('VALIDATION', 'Choose a month.');
+  if (p > U.nowIso().slice(0, 7)) fail('VALIDATION', 'You cannot report on a month that has not started.');
+  return p;
+}
+
+function periodBounds(p) {
+  var y = Number(p.slice(0, 4)), m = Number(p.slice(5, 7));
+  var last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  var end = p + '-' + U.pad(last, 2);
+  var today = U.nowIso().slice(0, 10);
+  return { start: p + '-01', end: end < today ? end : today, monthEnd: end };
+}
+
+function previousPeriod(p) {
+  var y = Number(p.slice(0, 4)), m = Number(p.slice(5, 7)) - 1;
+  if (m === 0) { y--; m = 12; }
+  return y + '-' + U.pad(m, 2);
+}
+
+/** The latest recorded report for a month: approved first, then submitted. */
+function recordedReportFor(period) {
+  var rows = DB.find('MONTHLY_REPORTS', function (r) { return r.Period === period && (r.Status === 'Approved' || r.Status === 'Submitted'); });
+  rows.sort(function (a, b) { return (a.Status === b.Status ? 0 : a.Status === 'Approved' ? -1 : 1) || String(b.SubmittedAt).localeCompare(String(a.SubmittedAt)); });
+  return rows[0] || null;
+}
+
+function computeMonthlyReport(ctx, period) {
+  var b = periodBounds(period);
+  var products = {};
+  DB.all('PRODUCTS').forEach(function (p) { products[p.ProductID] = p; });
+  var lines = {};
+  var line = function (id) {
+    return lines[id] = lines[id] || { productId: id, now: 0, nowValue: 0, after: 0, afterValue: 0, received: 0, sold: 0, returned: 0, other: 0, net: 0, netValue: 0 };
+  };
+  DB.all('STOCK_BALANCES').forEach(function (s) { var l = line(s.ProductID); l.now += Number(s.QuantityOnHand) || 0; l.nowValue += Number(s.TotalValue) || 0; });
+  DB.all('STOCK_MOVEMENTS').forEach(function (m) {
+    var d = String(m.TransactionDate).slice(0, 10), q = Number(m.QuantityChange) || 0, v = Number(m.ValueChange) || 0;
+    var l = line(m.ProductID);
+    if (d > b.end) { l.after += q; l.afterValue += v; return; }
+    if (d < b.start) return;
+    l.net += q; l.netValue += v;
+    if (m.MovementType === 'RECEIPT' || m.MovementType === 'OPENING') l.received += q;
+    else if (m.MovementType === 'SALE') l.sold -= q;
+    else if (m.MovementType === 'RETURN_RESTOCK') l.returned += q;
+  });
+  var prev = recordedReportFor(previousPeriod(period));
+  var prevClose = {};
+  if (prev) DB.find('STOCK_CLOSINGS', function (c) { return c.ReportID === prev.ReportID; }).forEach(function (c) { prevClose[c.ProductID] = c.Closing; });
+  var out = [];
+  Object.keys(lines).forEach(function (id) {
+    var l = lines[id], p = products[id];
+    if (!p) return;
+    var closing = l.now - l.after, closingValue = l.nowValue - l.afterValue;
+    var opening = prev && prevClose[id] !== undefined ? prevClose[id] : closing - l.net;
+    if (!opening && !closing && !l.net && !l.received && !l.sold && p.Status !== 'Active') return;
+    var other = closing - opening - l.received + l.sold - l.returned;
+    out.push({ productId: id, sku: p.SKU, productName: p.ProductName, opening: opening, received: l.received, sold: l.sold, returned: l.returned, other: other, closing: closing, closingValue: closingValue, reorderLevel: Number(p.ReorderLevel) || 0 });
+  });
+  out.sort(function (a, c) { return String(a.productName).localeCompare(String(c.productName)); });
+  var pl = profitLoss({ from: b.start, to: b.end });
+  var mine = { count: 0, total: 0 };
+  DB.all('SALES').forEach(function (s) {
+    if (s.Status === 'Voided' || s.SoldBy !== ctx.user.UserID) return;
+    if (!U.inRange(s.SaleDate, b.start, b.end)) return;
+    mine.count++; mine.total += (Number(s.Subtotal) || 0) - (Number(s.Discount) || 0);
+  });
+  return {
+    period: period, from: b.start, to: b.end, complete: b.end === b.monthEnd && b.end < U.nowIso().slice(0, 10),
+    openingFrom: prev ? 'the closing stock recorded for ' + prev.Period : 'the stock records',
+    sales: { count: pl.salesCount, grossSales: pl.grossSales, discounts: pl.discounts, returns: pl.returns, netSales: pl.netSales, mySalesCount: mine.count, myNetSales: mine.total },
+    profit: { netSales: pl.netSales, cogs: pl.cogs, grossProfit: pl.grossProfit, operatingExpenses: pl.operatingExpenses, inventoryLosses: pl.inventoryLosses, operatingProfit: pl.operatingProfit },
+    stock: {
+      units: out.reduce(function (a, l) { return a + l.closing; }, 0),
+      value: out.reduce(function (a, l) { return a + l.closingValue; }, 0),
+      outOfStock: out.filter(function (l) { return l.closing <= 0; }).length,
+      lowStock: out.filter(function (l) { return l.closing > 0 && l.closing <= l.reorderLevel; }).length,
+      lines: out
+    }
+  };
+}
+
+function hideCosts(ctx, r) {
+  if (can(ctx, 'inventory.cost.view')) return r;
+  r.stock.value = null;
+  r.stock.lines.forEach(function (l) { l.closingValue = null; });
+  return r;
+}
+
+function monthlyReportsGenerate(ctx, data) {
+  return hideCosts(ctx, computeMonthlyReport(ctx, periodOf(data)));
+}
+
+function monthlyReportsSubmit(ctx, data) {
+  if (REPORT_ROLES.indexOf(ctx.user.RoleID) === -1) fail('FORBIDDEN', 'Monthly reports are submitted by the Sales Manager and the Inventory Officer.');
+  var period = periodOf(data);
+  var note = V.str(data, 'note', { max: 1000, label: 'Your note' }) || '';
+  var mine = DB.find('MONTHLY_REPORTS', function (r) { return r.Period === period && r.SubmittedBy === ctx.user.UserID && r.Status !== 'Replaced'; })[0];
+  if (mine && mine.Status === 'Submitted') fail('CONFLICT', 'You already submitted the report for this month. It is waiting for the CEO.');
+  if (mine && mine.Status === 'Approved') fail('CONFLICT', 'Your report for this month is already approved.');
+  var r = computeMonthlyReport(ctx, period);
+  var id = U.uuid(), now = U.nowIso();
+  DB.insert('MONTHLY_REPORTS', {
+    ReportID: id, Period: period, SubmittedBy: ctx.user.UserID, SubmittedAt: now, Status: 'Submitted', AsOf: r.to,
+    SalesCount: r.sales.count, NetSales: r.sales.netSales, MySalesCount: r.sales.mySalesCount, MyNetSales: r.sales.myNetSales,
+    GrossProfit: r.profit.grossProfit, OperatingExpenses: r.profit.operatingExpenses, OperatingProfit: r.profit.operatingProfit,
+    StockUnits: r.stock.units, StockValue: r.stock.value, OutOfStock: r.stock.outOfStock, StaffNote: note,
+    ReviewedBy: '', ReviewedAt: '', Comment: '', ReplacesID: mine ? mine.ReportID : ''
+  });
+  r.stock.lines.forEach(function (l) {
+    DB.insert('STOCK_CLOSINGS', { ClosingID: U.uuid(), ReportID: id, Period: period, ProductID: l.productId, Opening: l.opening, Received: l.received, Sold: l.sold, Returned: l.returned, Other: l.other, Closing: l.closing, ClosingValue: l.closingValue, RecordedAt: now });
+  });
+  if (mine) DB.update('MONTHLY_REPORTS', mine.ReportID, { Status: 'Replaced' });
+  audit(ctx, 'SUBMIT_MONTHLY_REPORT', 'MONTHLY_REPORTS', id, mine ? { Status: mine.Status, ReportID: mine.ReportID } : null, { period: period, products: r.stock.lines.length });
+  return { id: id, status: 'Submitted', period: period };
+}
+
+function reportSummary(ctx, r, users) {
+  var o = { id: r.ReportID, period: r.Period, submittedBy: users[r.SubmittedBy] || r.SubmittedBy, submittedById: r.SubmittedBy, submittedAt: r.SubmittedAt, status: r.Status, asOf: r.AsOf,
+    salesCount: r.SalesCount, netSales: r.NetSales, mySalesCount: r.MySalesCount, myNetSales: r.MyNetSales, grossProfit: r.GrossProfit,
+    operatingExpenses: r.OperatingExpenses, operatingProfit: r.OperatingProfit, stockUnits: r.StockUnits, stockValue: can(ctx, 'inventory.cost.view') ? r.StockValue : null,
+    outOfStock: r.OutOfStock, note: r.StaffNote, reviewedBy: users[r.ReviewedBy] || r.ReviewedBy, reviewedAt: r.ReviewedAt, comment: r.Comment };
+  return o;
+}
+
+/** Staff see their own reports; the CEO sees everyone's, plus who has not yet reported for last month. */
+function monthlyReportsList(ctx, data) {
+  var all = can(ctx, 'finance.view');
+  var users = userNameMap();
+  var rows = DB.find('MONTHLY_REPORTS', function (r) { return r.Status !== 'Replaced' && (all || r.SubmittedBy === ctx.user.UserID); });
+  rows.sort(function (a, b) { return String(b.Period).localeCompare(String(a.Period)) || String(b.SubmittedAt).localeCompare(String(a.SubmittedAt)); });
+  var last = previousPeriod(U.nowIso().slice(0, 7));
+  var reported = {};
+  rows.forEach(function (r) { if (r.Period === last) reported[r.SubmittedBy] = true; });
+  var missing = DB.find('USERS', function (u) { return u.Status === 'Active' && REPORT_ROLES.indexOf(u.RoleID) !== -1 && !reported[u.UserID] && (all || u.UserID === ctx.user.UserID); })
+    .map(function (u) { return { userId: u.UserID, name: u.FullName }; });
+  return {
+    items: rows.map(function (r) { return reportSummary(ctx, r, users); }),
+    lastPeriod: last, missing: missing,
+    mustSubmit: REPORT_ROLES.indexOf(ctx.user.RoleID) !== -1,
+    dueNow: reportDue(ctx.user, last),
+    waiting: rows.filter(function (r) { return r.Status === 'Submitted'; }).length,
+    canReview: can(ctx, 'finance.view')
+  };
+}
+
+function monthlyReportsGet(ctx, data) {
+  var r = DB.get('MONTHLY_REPORTS', V.str(data, 'reportId', { required: true }));
+  if (!r || (r.SubmittedBy !== ctx.user.UserID && !can(ctx, 'finance.view'))) fail('NOT_FOUND', 'Report not found.');
+  var products = {};
+  DB.all('PRODUCTS').forEach(function (p) { products[p.ProductID] = p; });
+  var costs = can(ctx, 'inventory.cost.view');
+  var lines = DB.find('STOCK_CLOSINGS', function (c) { return c.ReportID === r.ReportID; }).map(function (c) {
+    var p = products[c.ProductID] || {};
+    return { productId: c.ProductID, sku: p.SKU, productName: p.ProductName || c.ProductID, opening: c.Opening, received: c.Received, sold: c.Sold, returned: c.Returned, other: c.Other, closing: c.Closing, closingValue: costs ? c.ClosingValue : null };
+  }).sort(function (a, b) { return String(a.productName).localeCompare(String(b.productName)); });
+  var o = reportSummary(ctx, r, userNameMap());
+  o.lines = lines;
+  o.canReview = can(ctx, 'finance.view') && r.Status === 'Submitted' && r.SubmittedBy !== ctx.user.UserID;
+  return o;
+}
+
+function monthlyReportsReview(ctx, data) {
+  var r = DB.get('MONTHLY_REPORTS', V.str(data, 'reportId', { required: true }));
+  if (!r) fail('NOT_FOUND', 'Report not found.');
+  if (r.Status !== 'Submitted') fail('CONFLICT', 'This report is not waiting for review.');
+  requireIndependent(ctx, r.SubmittedBy);
+  var decision = V.oneOf(data, 'decision', ['approve', 'return'], { required: true });
+  var comment = V.str(data, 'comment', { max: 1000, label: 'Comment' }) || '';
+  if (decision === 'return' && !comment) fail('VALIDATION', 'Say what needs to change before you send the report back.');
+  var patch = { Status: decision === 'approve' ? 'Approved' : 'Returned', ReviewedBy: ctx.user.UserID, ReviewedAt: U.nowIso(), Comment: comment };
+  DB.update('MONTHLY_REPORTS', r.ReportID, patch);
+  audit(ctx, decision === 'approve' ? 'APPROVE_MONTHLY_REPORT' : 'RETURN_MONTHLY_REPORT', 'MONTHLY_REPORTS', r.ReportID, { Status: 'Submitted' }, patch);
+  return { id: r.ReportID, status: patch.Status };
+}
+
+/** For the staff dashboard: is last month's report still to do, or was one sent back? */
+function monthlyReportStatus(ctx) {
+  if (REPORT_ROLES.indexOf(ctx.user.RoleID) === -1) return null;
+  var last = previousPeriod(U.nowIso().slice(0, 7));
+  var mine = DB.find('MONTHLY_REPORTS', function (r) { return r.SubmittedBy === ctx.user.UserID && r.Status !== 'Replaced'; });
+  var returned = mine.filter(function (r) { return r.Status === 'Returned'; });
+  return { period: last, due: reportDue(ctx.user, last, mine), blocksSales: reportDue(ctx.user, last, mine), returned: returned.map(function (r) { return { period: r.Period, comment: r.Comment }; }) };
+}
+
+/**
+ * v1.7.2 (owner's rule): a Sales Manager or Inventory Officer cannot sell until last month's report is submitted.
+ * A report that was submitted counts, even if the CEO later sends it back. People who joined this month are not asked.
+ */
+function reportDue(user, last, mine) {
+  if (REPORT_ROLES.indexOf(user.RoleID) === -1) return false;
+  if (user.CreatedAt && String(user.CreatedAt).slice(0, 7) > last) return false;
+  mine = mine || DB.find('MONTHLY_REPORTS', function (r) { return r.SubmittedBy === user.UserID && r.Status !== 'Replaced'; });
+  return !mine.some(function (r) { return r.Period === last; });
+}
+
+function requireMonthlyReport(ctx) {
+  var last = previousPeriod(U.nowIso().slice(0, 7));
+  if (reportDue(ctx.user, last)) {
+    var y = Number(last.slice(0, 4)), m = Number(last.slice(5, 7));
+    var name = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][m - 1] + ' ' + y;
+    fail('REPORT_DUE', 'Submit your monthly report for ' + name + ' before you make a sale. Go to Monthly reports.');
+  }
+}
+
 // ---- backend/Payments.gs
 /** Customer payments, supplier payments and cash drawer sessions. */
 
@@ -2041,6 +2687,7 @@ function requirePerm(ctx, code) {
 
 /** The approver must be a different person from the requester. */
 function requireIndependent(ctx, requestedBy) {
+  if (ctx.user && ctx.user.RoleID === 'CEO') return;   // v1.7 (owner's rule): the CEO's own requests need no second approver
   if (requestedBy && requestedBy === ctx.user.UserID) fail('FORBIDDEN', 'You cannot approve your own request. Another authorised person must approve it.');
 }
 
@@ -2149,7 +2796,7 @@ function pricingList(ctx, data) {
   var rows = DB.all('PRICE_HISTORY').filter(function (h) { return (!data.status || h.Status === data.status) && (!data.productId || h.ProductID === data.productId); }).slice().reverse().map(function (h) {
     var o = U.clean(h); var p = products[h.ProductID] || {};
     o.ProductName = p.ProductName; o.SKU = p.SKU; o.RequestedByName = users[h.RequestedBy] || ''; o.ApprovedByName = users[h.ApprovedBy] || '';
-    o.CanApprove = h.Status === 'Pending' && can(ctx, 'pricing.approve') && h.RequestedBy !== ctx.user.UserID; return o;
+    o.CanApprove = h.Status === 'Pending' && can(ctx, 'pricing.approve') && (h.RequestedBy !== ctx.user.UserID || ctx.user.RoleID === 'CEO'); return o;
   });
   return U.paginate(rows, data);
 }
@@ -2691,10 +3338,101 @@ function saveReportToDrive(r) {
   var values = [r.columns.map(function (c) { return c.label; })].concat(r.rows.map(function (row) {
     return r.columns.map(function (c) { var v = row[c.key]; if (c.type === 'money') return (Number(v) || 0) / 100; return v === undefined || v === null ? '' : DB.toCell(c.key, v); });
   }));
-  ss.getSheets()[0].getRange(1, 1, values.length, values[0].length).setValues(values);
+  var sh = ss.getSheets()[0];
+  // Logo in the first rows, then the title, then the table.
+  var top = 6;
+  try { if (sh.insertImage) sh.insertImage(logoBlob(), 1, 1); } catch (e) { top = 1; }
+  sh.getRange(top, 1).setValue(r.title);
+  sh.getRange(top + 1, 1).setValue((r.from || 'start') + ' to ' + (r.to || 'today') + ' · generated ' + r.generatedAt.slice(0, 16).replace('T', ' ') + ' by ' + r.generatedBy);
+  try { sh.getRange(top, 1).setFontWeight('bold').setFontSize(14).setFontColor('#2d5a8e'); } catch (e) { /* formatting is optional */ }
+  var start = top + 3;
+  sh.getRange(start, 1, values.length, values[0].length).setValues(values);
+  try { sh.getRange(start, 1, 1, values[0].length).setFontWeight('bold').setBackground('#2d5a8e').setFontColor('#ffffff'); sh.setFrozenRows(start); } catch (e) { /* optional */ }
   var file = DriveApp.getFileById(ss.getId());
   file.moveTo(DriveApp.getFolderById(subfolderId('Reports')));
   return { name: name };
+}
+
+// ---- backend/Reset.gs
+/**
+ * Start again with an empty system (owner's request, v1.6.3). Run ONLY from the Apps Script editor:
+ *
+ *   resetBusinessData('DELETE ALL DATA')
+ *
+ * What it does, in order:
+ *  1. Takes a full backup copy of the spreadsheet into the private Backups folder (type PRE_RESET). If the backup
+ *     fails, nothing is deleted. To undo the reset, open that copy.
+ *  2. Empties every business table: sales, payments, returns, refunds, stock, movements, counts, adjustments,
+ *     purchases, deliveries, supplier payments and returns, products, suppliers, categories, locations, expenses,
+ *     cash drawers, price history, approvals, attachments, sessions, the transaction journal and system logs.
+ *  3. Removes every user except active System Administrators, and signs everybody out.
+ *  4. Sets invoice, receipt, purchase and delivery numbers back to start from 1.
+ *  5. Puts back the default locations, product categories and expense categories.
+ * Kept: settings, roles and permissions, the audit trail, security logs, backup records and version history.
+ */
+var RESET_CONFIRMATION = 'DELETE ALL DATA';
+var RESET_KEEP_TABLES = { SETTINGS: 1, ROLES: 1, PERMISSIONS: 1, ROLE_PERMISSIONS: 1, AUDIT_LOGS: 1, SECURITY_LOGS: 1, BACKUP_LOGS: 1, SYSTEM_VERSIONS: 1, USERS: 1 };
+
+function resetBusinessData(confirmation) {
+  if (confirmation !== RESET_CONFIRMATION) throw new Error('Nothing was changed. To reset, choose runReset and click Run.');
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  var report = { backup: null, emptied: {}, usersKept: [], usersRemoved: 0 };
+  try {
+    DB.reset();
+    report.backup = copySpreadsheetToBackups('PRE_RESET', 'SYSTEM');   // throws if Drive refuses: then nothing is deleted
+    var ss = DB.ss();
+    Object.keys(SCHEMA).forEach(function (table) {
+      if (RESET_KEEP_TABLES[table]) return;
+      var sh = ss.getSheetByName(table);
+      if (!sh) return;
+      report.emptied[table] = keepRows(sh, function () { return false; });
+    });
+    var users = ss.getSheetByName('USERS');
+    var head = users.getRange(1, 1, 1, users.getLastColumn()).getValues()[0].map(String);
+    var role = head.indexOf('RoleID'), status = head.indexOf('Status'), email = head.indexOf('Email');
+    var removed = keepRows(users, function (row) {
+      var keep = row[role] === 'SYSTEM_ADMIN' && row[status] === 'Active';
+      if (keep) report.usersKept.push(String(row[email]));
+      return keep;
+    });
+    report.usersRemoved = removed;
+    if (!report.usersKept.length) throw new Error('No active System Administrator found. Stopped before finishing; restore from the backup copy ' + report.backup.fileId);
+    DB.reset(); DB.invalidateAll();
+    var ctx = { requestId: U.uuid(), user: { UserID: 'SYSTEM' }, source: 'setup' };
+    runTransaction(ctx, 'setup.reset', { at: ctx.requestId }, function () {
+      ['COUNTER_SALES_INVOICE', 'COUNTER_PURCHASE', 'COUNTER_RECEIPT', 'COUNTER_GOODS_RECEIPT'].forEach(function (k) {
+        if (DB.get('SETTINGS', k)) DB.update('SETTINGS', k, { SettingValue: '0', UpdatedAt: U.nowIso(), UpdatedBy: 'SYSTEM' });
+      });
+      audit(ctx, 'RESET_ALL_DATA', 'SYSTEM', '', null, { backupFileId: report.backup.fileId, usersKept: report.usersKept.length, usersRemoved: report.usersRemoved });
+      return { id: 'reset' };
+    });
+    DB.reset();
+    report.seeded = seedReferenceData();
+    DB.invalidateAll();
+    bumpDataRevision();
+    logSystem('Reset', 'WARN', 'All business data was reset. Backup: ' + report.backup.fileId, ctx.requestId);
+    Logger.log(JSON.stringify(report, null, 2));
+    return report;
+  } finally { lock.releaseLock(); }
+}
+
+/** Rewrite a sheet keeping the header and the rows for which keep(row) is true. Returns how many rows were removed. */
+function keepRows(sh, keep) {
+  var last = sh.getLastRow(), cols = sh.getLastColumn();
+  if (last < 2 || cols < 1) return 0;
+  var values = sh.getRange(1, 1, last, cols).getValues();
+  var header = values[0];
+  var kept = values.slice(1).filter(function (r) { return r.some(function (v) { return v !== '' && v !== null; }) && keep(r); });
+  var removed = values.length - 1 - kept.length;
+  sh.getRange(2, 1, last - 1, cols).clearContent();
+  if (kept.length) sh.getRange(2, 1, kept.length, cols).setValues(kept.map(function (r) { return r.map(function (v) { return typeof v === 'string' && /^\d+$/.test(v) ? "'" + v : v; }); }));
+  sh.getRange(1, 1, 1, cols).setValues([header]);
+  return removed;
+}
+
+/** Choose this in the editor's function menu and click Run. Delete it afterwards. */
+function runReset() {
+  resetBusinessData('DELETE ALL DATA');
 }
 
 // ---- backend/Returns.gs
@@ -2807,7 +3545,7 @@ function returnsList(ctx, data) {
       var items = DB.find('RETURN_ITEMS', function (ri) { return ri.ReturnID === r.ReturnID; });
       o.InvoiceNumber = (sales[r.SaleID] || {}).InvoiceNumber; o.RequestedByName = users[r.RequestedBy] || ''; o.ApprovedByName = users[r.ApprovedBy] || '';
       o.RefundAmount = U.sum(items, 'RefundAmount'); o.Units = U.sum(items, 'Quantity'); o.RefundPaid = !!(refunds[r.ReturnID] && refunds[r.ReturnID].PaidBy);
-      o.CanApprove = r.Status === 'Pending' && can(ctx, 'returns.approve') && r.RequestedBy !== ctx.user.UserID;
+      o.CanApprove = r.Status === 'Pending' && can(ctx, 'returns.approve') && (r.RequestedBy !== ctx.user.UserID || ctx.user.RoleID === 'CEO');
       return o;
     }).filter(function (r) { return U.textMatch(r, data.q, ['InvoiceNumber', 'Reason']); });
   return U.paginate(rows, data);
@@ -2949,7 +3687,7 @@ function getActions() {
     'purchases.list': A(purchasesList, 'purchases.view'),
     'purchases.get': A(purchasesGet, 'purchases.view'),
     'supplies.receive': A(suppliesReceive, 'supplies.receive', M),
-    'supplierReturns.request': A(supplierReturnsRequest, 'supplies.receive', M),
+    'supplierReturns.request': A(ceoDirect(supplierReturnsRequest, 'supplierreturns.approve', supplierReturnsDecide, 'supplierReturnId'), 'supplies.receive', M),
     'supplierReturns.decide': A(supplierReturnsDecide, 'supplierreturns.approve', M),
 
     'inventory.balance': A(inventoryBalance, 'inventory.view'),
@@ -2967,25 +3705,44 @@ function getActions() {
     'cash.close': A(cashClose, 'cash.operate', M),
     'cash.sessions': A(cashSessionsList, 'finance.view'),
 
-    'returns.request': A(returnsRequest, 'returns.request', M),
+    'monthlyReports.generate': A(monthlyReportsGenerate, ['cash.operate', 'finance.view']),
+    'monthlyReports.submit': A(monthlyReportsSubmit, 'cash.operate', M),
+    'monthlyReports.list': A(monthlyReportsList, ['cash.operate', 'finance.view']),
+    'monthlyReports.get': A(monthlyReportsGet, ['cash.operate', 'finance.view']),
+    'monthlyReports.review': A(monthlyReportsReview, 'finance.view', M),
+
+    'messages.people': A(messagesPeople),
+    'messages.inbox': A(messagesInbox),
+    'messages.unread': A(messagesUnread),
+    'messages.thread': A(messagesThread),
+    'messages.send': A(messagesSend, null, M),
+    'messages.edit': A(messagesEdit, null, M),
+    'messages.delete': A(messagesDelete, null, M),
+    'messages.markRead': A(messagesMarkRead, null, M),
+    'groups.create': A(groupsCreate, null, M),
+    'groups.rename': A(groupsRename, null, M),
+    'groups.addMembers': A(groupsAddMembers, null, M),
+    'groups.removeMember': A(groupsRemoveMember, null, M),
+
+    'returns.request': A(ceoDirect(returnsRequest, 'returns.approve', returnsApprove, 'returnId'), 'returns.request', M),
     'returns.approve': A(returnsApprove, 'returns.approve', M),
     'returns.refund': A(returnsRefund, 'payments.create', M),
     'returns.list': A(returnsList, ['returns.request', 'returns.approve']),
 
     'stockCount.submit': A(stockCountSubmit, 'stockcount.submit', M),
     'stockCount.list': A(stockCountList, ['stockcount.submit', 'adjustments.approve']),
-    'adjustments.request': A(adjustmentsRequest, 'adjustments.request', M),
+    'adjustments.request': A(ceoDirect(adjustmentsRequest, 'adjustments.approve', adjustmentsApprove, 'adjustmentId'), 'adjustments.request', M),
     'adjustments.approve': A(adjustmentsApprove, 'adjustments.approve', M),
     'adjustments.list': A(adjustmentsList, ['adjustments.request', 'adjustments.approve']),
 
-    'expenses.create': A(expensesCreate, 'expenses.create', M),
+    'expenses.create': A(ceoDirect(expensesCreate, 'expenses.approve', expensesApprove, 'expenseId'), 'expenses.create', M),
     'expenses.approve': A(expensesApprove, 'expenses.approve', M),
     'expenses.list': A(expensesList, ['expenses.create', 'expenses.approve']),
     'expenses.categories': A(expensesCategories, ['expenses.create', 'expenses.approve']),
     'files.upload': A(filesUpload, null, M),
     'files.get': A(filesGet),
 
-    'pricing.request': A(pricingRequest, 'pricing.request', M),
+    'pricing.request': A(ceoDirect(pricingRequest, 'pricing.approve', pricingApprove, 'priceChangeId'), 'pricing.request', M),
     'pricing.approve': A(pricingApprove, 'pricing.approve', M),
     'pricing.needed': A(pricingNeeded, ['pricing.request', 'pricing.approve']),
     'pricing.setFirst': A(pricingSetFirst, 'pricing.approve', M),
@@ -3010,6 +3767,7 @@ function getActions() {
     'admin.users.create': A(adminUsersCreate, 'users.manage', M),
     'admin.users.update': A(adminUsersUpdate, 'users.manage', M),
     'admin.users.suspend': A(adminUsersSuspend, 'users.manage', M),
+    'admin.users.delete': A(adminUsersDelete, 'users.manage', M),
     'admin.users.setPassword': A(adminUsersSetPassword, 'users.manage', M),
     'admin.roles.list': A(adminRolesList, 'roles.manage'),
     'admin.roles.create': A(adminRolesCreate, 'roles.manage', M),
@@ -3032,6 +3790,22 @@ function getActions() {
     acts['auth.demoLogin'] = A(function (ctx, data) { return createSessionForEmail(ctx, String(data.email || '').toLowerCase(), 'DEMO'); }, null, { pub: true, m: true });
   }
   return acts;
+}
+
+/**
+ * v1.7 (owner's rule): when the CEO makes a request he could approve himself (price change, return, stock adjustment,
+ * expense, supplier return), it is approved in the same step. Requests by anyone else still wait for the CEO.
+ */
+function ceoDirect(requestFn, approvePerm, approveFn, idKey) {
+  return function (ctx, data) {
+    var r = requestFn(ctx, data);
+    if (ctx.user && ctx.user.RoleID === 'CEO' && can(ctx, approvePerm) && r && r.id && (!r.status || r.status === 'Pending')) {
+      var d = { decision: 'approve' }; d[idKey] = r.id;
+      var a = approveFn(ctx, d);
+      r.status = (a && a.status) || 'Approved'; r.approvedDirectly = true;
+    }
+    return r;
+  };
 }
 
 var MAX_BODY_CHARS = 7500000;
@@ -3135,12 +3909,15 @@ function priceSale(ctx, data) {
 function salesQuote(ctx, data) { return priceSale(ctx, data); }
 
 function salesCreate(ctx, data) {
+  requireMonthlyReport(ctx);
   var q = priceSale(ctx, data);
   q.lines.forEach(function (l) {
     if (l.quantity > l.available) fail('INSUFFICIENT_STOCK', 'Not enough stock for ' + l.productName + '. Available: ' + l.available + '.', { productId: l.productId, available: l.available });
   });
-  var customerName = V.str(data, 'customerName', { max: 80, label: 'Customer name' });
+  // v1.6.2 (owner's rule): every sale records who bought it and how to reach them.
+  var customerName = V.str(data, 'customerName', { required: true, max: 80, label: 'Customer name' });
   var customerPhone = V.phone(data, 'customerPhone', { label: 'Customer phone' });
+  if (!customerPhone) fail('VALIDATION', 'Customer phone is required.');
   var methods = allowedPaymentMethods();
   var paid = 0, cashIn = 0, payments = [];
   V.array(data, 'payments', { required: true, max: 5, label: 'Payments' }).forEach(function (raw) {
@@ -3149,7 +3926,8 @@ function salesCreate(ctx, data) {
     if (amount <= 0) fail('VALIDATION', 'Each payment must be more than zero.');
     var reference = V.str(raw, 'reference', { max: 60, label: 'Reference' });
     if (method !== 'CASH' && !reference) fail('VALIDATION', 'Enter the transaction reference for ' + method.replace('_', ' ').toLowerCase() + ' payments.');
-    var tendered = method === 'CASH' ? V.money(raw, 'tendered', { label: 'Cash received' }) || amount : amount;
+    if (method === 'CASH' && (raw.tendered === undefined || raw.tendered === null || raw.tendered === '')) fail('VALIDATION', 'Enter the cash received from the customer.');
+    var tendered = method === 'CASH' ? V.money(raw, 'tendered', { required: true, label: 'Cash received' }) : amount;
     if (tendered < amount) fail('VALIDATION', 'Cash received is less than the cash amount.');
     paid += amount;
     if (method === 'CASH') cashIn += amount;
@@ -3276,7 +4054,13 @@ var SCHEMA = {
   SYSTEM_VERSIONS: ['VersionID', 'VersionNumber', 'ReleaseDate', 'Description', 'DeployedBy', 'Status'],
   // Documented extensions (see docs/DATA_DICTIONARY.md)
   APPROVAL_REQUESTS: ['ApprovalID', 'RequestType', 'TargetID', 'Payload', 'RequestedBy', 'RequestedAt', 'DecidedBy', 'DecidedAt', 'Status', 'Note'],
-  ATTACHMENTS: ['AttachmentID', 'Folder', 'FileID', 'FileName', 'MimeType', 'SizeBytes', 'UploadedBy', 'UploadedAt', 'EntityType', 'EntityID']
+  ATTACHMENTS: ['AttachmentID', 'Folder', 'FileID', 'FileName', 'MimeType', 'SizeBytes', 'UploadedBy', 'UploadedAt', 'EntityType', 'EntityID'],
+  // v1.7: monthly reports with recorded closing stock, and messages
+  MONTHLY_REPORTS: ['ReportID', 'Period', 'SubmittedBy', 'SubmittedAt', 'Status', 'AsOf', 'SalesCount', 'NetSales', 'MySalesCount', 'MyNetSales', 'GrossProfit', 'OperatingExpenses', 'OperatingProfit', 'StockUnits', 'StockValue', 'OutOfStock', 'StaffNote', 'ReviewedBy', 'ReviewedAt', 'Comment', 'ReplacesID'],
+  STOCK_CLOSINGS: ['ClosingID', 'ReportID', 'Period', 'ProductID', 'Opening', 'Received', 'Sold', 'Returned', 'Other', 'Closing', 'ClosingValue', 'RecordedAt'],
+  CONVERSATIONS: ['ConversationID', 'Type', 'Name', 'CreatedBy', 'CreatedAt', 'DirectKey', 'LastMessageAt', 'Status'],
+  CONVERSATION_MEMBERS: ['MemberID', 'ConversationID', 'UserID', 'AddedBy', 'AddedAt', 'RemovedAt', 'LastReadAt'],
+  MESSAGES: ['MessageID', 'ConversationID', 'SenderID', 'Body', 'SentAt', 'EditedAt', 'DeletedAt']
 };
 
 /** Columns stored as numbers (money = integer minor units / bututs; quantities = integers). */
@@ -3290,7 +4074,9 @@ var NUMERIC_COLUMNS = {
   QuantityChange: 1, ValueChange: 1, QuantityOnHand: 1, AverageUnitCost: 1, TotalValue: 1,
   ExpectedQuantity: 1, ActualQuantity: 1, Variance: 1, ReturnValue: 1,
   OpeningBalance: 1, ExpectedClosingBalance: 1, ActualClosingBalance: 1,
-  OldPrice: 1, NewPrice: 1, SizeBytes: 1, FailedLogins: 1
+  OldPrice: 1, NewPrice: 1, SizeBytes: 1, FailedLogins: 1,
+  SalesCount: 1, NetSales: 1, MySalesCount: 1, MyNetSales: 1, GrossProfit: 1, OperatingExpenses: 1, OperatingProfit: 1,
+  StockUnits: 1, StockValue: 1, OutOfStock: 1, Opening: 1, Received: 1, Sold: 1, Returned: 1, Other: 1, Closing: 1, ClosingValue: 1
 };
 
 /** Columns that hold money in minor units (bututs, 1 D = 100). Used by docs and field filters. */
@@ -3299,7 +4085,8 @@ var MONEY_COLUMNS = {
   AllocatedCosts: 1, LineTotal: 1, LandedUnitCost: 1, Amount: 1, TaxAmount: 1, UnitSellingPrice: 1,
   UnitCostAtSale: 1, CostOfGoodsSold: 1, AmountTendered: 1, ChangeDue: 1, RefundAmount: 1, RevenueReversal: 1,
   CostReversal: 1, ValueChange: 1, AverageUnitCost: 1, TotalValue: 1, ReturnValue: 1, OpeningBalance: 1,
-  ExpectedClosingBalance: 1, ActualClosingBalance: 1, Variance: 1, OldPrice: 1, NewPrice: 1
+  ExpectedClosingBalance: 1, ActualClosingBalance: 1, Variance: 1, OldPrice: 1, NewPrice: 1,
+  NetSales: 1, MyNetSales: 1, GrossProfit: 1, OperatingExpenses: 1, OperatingProfit: 1, StockValue: 1, ClosingValue: 1
 };
 
 /** Tables whose rows may never be edited after posting (append-only ledgers). */
@@ -3701,7 +4488,7 @@ function adjustmentsList(ctx, data) {
     var o = U.clean(a); var p = products[a.ProductID] || {};
     o.ProductName = p.ProductName; o.SKU = p.SKU; o.LocationName = locs[a.LocationID] || ''; o.RequestedByName = users[a.RequestedBy] || ''; o.ApprovedByName = users[a.ApprovedBy] || '';
     o.CurrentQuantity = availableQty(a.ProductID, a.LocationID);
-    o.CanApprove = a.Status === 'Pending' && can(ctx, 'adjustments.approve') && a.RequestedBy !== ctx.user.UserID;
+    o.CanApprove = a.Status === 'Pending' && can(ctx, 'adjustments.approve') && (a.RequestedBy !== ctx.user.UserID || ctx.user.RoleID === 'CEO');
     return o;
   });
   return U.paginate(filterCosts(ctx, rows), data);
@@ -4269,7 +5056,8 @@ function runTransaction(ctx, action, data, handler) {
   DB.updateNow('TRANSACTION_LOG', ctx.requestId, { Status: 'COMMITTED', CompletedAt: U.nowIso(), WriteSet: '' });
   clearJournalParts(ctx.requestId);
   PropertiesService.getScriptProperties().deleteProperty(TX_PENDING_PROPERTY);
-  if (!/^auth\./.test(action)) bumpDataRevision();
+  if (MESSAGE_ACTIONS.test(action)) { if (action !== 'messages.markRead') bumpMessageRevision(); }
+  else if (!/^auth\./.test(action)) bumpDataRevision();
   return { replayed: false, data: result };
 }
 
@@ -4342,8 +5130,24 @@ function dataRevision() {
   try { rev = CacheService.getScriptCache().get('bled.rev'); } catch (e) { /* fall back */ }
   return rev || PropertiesService.getScriptProperties().getProperty(DATA_REVISION_PROPERTY) || '0';
 }
-/** sync.check: the current data revision, for background refresh. Does not extend the session. */
-function syncCheck() { return { rev: dataRevision() }; }
+/**
+ * v1.7: messages have their own revision, so a chat message refreshes only chat screens and the unread badge,
+ * not every list and dashboard. Reading a message changes nothing that others see, so it bumps neither.
+ */
+var MESSAGE_ACTIONS = /^(messages|groups)\./;
+var MESSAGE_REVISION_PROPERTY = 'MESSAGE_REVISION';
+function bumpMessageRevision() {
+  var rev = String(Date.now()) + '-' + Utilities.getUuid().slice(0, 4);
+  PropertiesService.getScriptProperties().setProperty(MESSAGE_REVISION_PROPERTY, rev);
+  try { CacheService.getScriptCache().put('bled.msgrev', rev, 21600); } catch (e) { /* properties copy is enough */ }
+}
+function messageRevision() {
+  var rev = null;
+  try { rev = CacheService.getScriptCache().get('bled.msgrev'); } catch (e) { /* fall back */ }
+  return rev || PropertiesService.getScriptProperties().getProperty(MESSAGE_REVISION_PROPERTY) || '0';
+}
+/** sync.check: the current data and message revisions, for background refresh. Does not extend the session. */
+function syncCheck() { return { rev: dataRevision(), msgRev: messageRevision() }; }
 
 // ---- backend/Users.gs
 /** User administration (System Administrator). Customers never get accounts. */
@@ -4360,6 +5164,7 @@ function publicUser(u) {
 
 function adminUsersList(ctx, data) {
   var rows = DB.all('USERS').filter(function (u) {
+    if (u.Status === 'Deleted' && data.status !== 'Deleted') return false;   // deleted users are hidden
     return (!data.status || u.Status === data.status) && (!data.roleId || u.RoleID === data.roleId) && U.textMatch(u, data.q, ['FullName', 'Email']);
   }).map(publicUser).sort(function (a, b) { return String(a.FullName).localeCompare(String(b.FullName)); });
   return U.paginate(rows, data);
@@ -4427,6 +5232,25 @@ function adminUsersSetPassword(ctx, data) {
   audit(ctx, data.remove === true ? 'REMOVE_PASSWORD' : 'SET_TEMPORARY_PASSWORD', 'USERS', id, null, { change: data.remove === true ? 'password sign-in removed' : 'temporary password set' });
   logSecurity(id, 'PASSWORD_RESET', data.remove === true ? 'Password sign-in removed by administrator' : 'Temporary password set by administrator', 'OK');
   return { id: id, user: publicUser(DB.get('USERS', id)) };
+}
+
+/**
+ * admin.users.delete { userId } – remove a staff account. The person can never sign in again and disappears from the
+ * user list; the email address is freed so it can be given to a new account. The record itself stays, marked Deleted,
+ * so past sales, receipts and approvals still show who did them. You cannot delete yourself or the last administrator.
+ */
+function adminUsersDelete(ctx, data) {
+  var id = V.ref(data, 'userId', 'USERS', { required: true, label: 'User' });
+  var u = DB.get('USERS', id);
+  if (u.Status === 'Deleted') fail('CONFLICT', 'This user was already deleted.');
+  if (id === ctx.user.UserID) fail('FORBIDDEN', 'You cannot delete your own account.');
+  if (u.RoleID === 'SYSTEM_ADMIN' && u.Status === 'Active' && activeAdminCount() <= 1) fail('FORBIDDEN', 'This is the last active administrator. Add another administrator first.');
+  var before = publicUser(u);
+  DB.update('USERS', id, { Status: 'Deleted', Email: 'deleted-' + id.slice(0, 8) + '@removed.invalid', PasswordHash: '', MustChangePassword: 'false', UpdatedAt: U.nowIso(), Version: (Number(u.Version) || 0) + 1 });
+  revokeUserSessions(id, 'User deleted');
+  audit(ctx, 'DELETE_USER', 'USERS', id, before, { Status: 'Deleted' });
+  logSecurity(ctx.user.UserID, 'USER_DELETED', 'Deleted user ' + before.Email, 'OK');
+  return { id: id, status: 'Deleted' };
 }
 
 /** users.manage – generic alias: { op: list|create|update|suspend, ... } */
@@ -4766,7 +5590,7 @@ function __demoSeed() {
     var pay = m < 0.55 ? [{ method: 'CASH', amount: quote.total, tendered: Math.ceil(quote.total / 50000) * 50000 }] : [{ method: m < 0.8 ? 'MOBILE_MONEY' : 'BANK', amount: quote.total, reference: 'REF' + (1000 + n) }];
     var token = rnd() < 0.7 ? sales : inv;
     if (token === inv && pay[0].method === 'CASH') token = sales;
-    var s = __demoCall(token, 'sales.create', { items: lines, payments: pay, customerName: rnd() < 0.3 ? 'Walk-in customer' : '' });
+    var s = __demoCall(token, 'sales.create', { items: lines, payments: pay, customerName: ['Awa Jallow', 'Lamin Ceesay', 'Fatou Sowe', 'Musa Bah', 'Isatou Touray', 'Ebrima Jobe'][Math.floor(rnd() * 6)], customerPhone: '+220 7' + String(Math.floor(rnd() * 900000) + 100000) });
     saleRows.push({ id: s.id, daysAgo: Math.floor((70 - n) * 45 / 70) });
   }
   // Back-date fixture sales so trends and forecasts have history.
@@ -4788,7 +5612,7 @@ function __demoSeed() {
   DB.all('PAYMENTS').forEach(function (p) { paySale[p.PaymentID] = p.SaleID; });
   backdate('SALES', 'SaleID', 'SaleDate', function (id) { return saleDays[id]; });
   backdate('PAYMENTS', 'PaymentID', 'PaymentDate', function (id) { return saleDays[paySale[id]]; });
-  backdate('STOCK_MOVEMENTS', 'MovementID', 'TransactionDate', function (id, row) { var h = __MOCK.state.spreadsheets[SSID].sheets.filter(function (x) { return x.name === 'STOCK_MOVEMENTS'; })[0].data[0]; return saleDays[itemSale[row[h.indexOf('ReferenceID')]]]; });
+  backdate('STOCK_MOVEMENTS', 'MovementID', 'TransactionDate', function (id, row) { var h = __MOCK.state.spreadsheets[SSID].sheets.filter(function (x) { return x.name === 'STOCK_MOVEMENTS'; })[0].data[0]; var d = saleDays[itemSale[row[h.indexOf('ReferenceID')]]]; if (d === undefined && (row[h.indexOf('MovementType')] === 'RECEIPT' || row[h.indexOf('MovementType')] === 'OPENING')) d = 50; return d; });
   DB.reset();
 
   // Pending items for the CEO to review
@@ -4802,6 +5626,13 @@ function __demoSeed() {
   __demoCall(ceo, 'expenses.create', { expenseCategoryId: cat[0].ExpenseCategoryID, description: 'Shop rent – November (demo)', amount: 2500000, expenseDate: '2026-11-01', paymentMethod: 'BANK' });
   __demoCall(ceo, 'expenses.create', { expenseCategoryId: cat[1].ExpenseCategoryID, description: 'Electricity (demo)', amount: 450000, expenseDate: '2026-11-10', paymentMethod: 'MOBILE_MONEY' });
   __demoCall(ceo, 'pricing.request', { productId: ids[4].id, newPrice: 69000, reason: 'Panel costs went up (demo)' });
+  // v1.7 messages: an announcement, a group and a direct conversation
+  var uid = function (email) { return DB.first('USERS', function (u) { return u.Email === email; }).UserID; };
+  __demoCall(ceo, 'messages.send', { conversationId: 'ANNOUNCEMENTS', body: 'Welcome to B-LED messages. Monthly reports are due in the first week of each month. (demo)' });
+  var grp = __demoCall(ceo, 'groups.create', { name: 'Shop floor team', userIds: [uid('sales@demo.bled'), uid('inventory@demo.bled')] });
+  __demoCall(inv, 'messages.send', { conversationId: grp.id, body: 'The new panel lights are on the top shelf in the store room.' });
+  __demoCall(sales, 'messages.send', { conversationId: grp.id, body: 'Thanks Musa. Two customers asked for them this morning.' });
+  __demoCall(sales, 'messages.send', { toUserId: uid('ceo@demo.bled'), body: 'Good morning. We are almost out of 9W bulbs.' });
   // Sessions created during setup are closed so the demo starts clean.
   DB.reset();
   DB.all('USER_SESSIONS').forEach(function (s) { DB.updateNow('USER_SESSIONS', s.SessionID, { Status: 'Revoked' }); });

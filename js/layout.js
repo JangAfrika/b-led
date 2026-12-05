@@ -5,7 +5,7 @@ import { navFor, canAny, homeFor } from './permissions.js';
 import { DEMO } from './config.js';
 import { store } from './utilities.js';
 import { call, demoApi } from './api.js';
-import { startLive, onDataChange } from './live.js';
+import { startLive, onDataChange, onMessageChange } from './live.js';
 
 const prefs = store('local');
 
@@ -24,6 +24,16 @@ export async function boot({ page, title, any }, render) {
   refreshBadges(me);
   startLive();
   onDataChange(() => refreshBadges(me));
+  refreshMessageBadge();
+  onMessageChange(refreshMessageBadge);
+}
+
+/** v1.7: unread messages badge on the Messages menu item. Other pages can call it after reading a conversation. */
+export async function refreshMessageBadge() {
+  try {
+    const r = await call('messages.unread', {});
+    document.querySelectorAll('[data-badge="messages"]').forEach(b => { b.textContent = r.unread > 99 ? '99+' : r.unread; b.hidden = !r.unread; });
+  } catch { /* badge is optional */ }
 }
 
 function shell(me, page, title, main) {

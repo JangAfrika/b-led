@@ -5,6 +5,7 @@ export const NAV = [
     { page: 'dashboard', label: 'Dashboard', icon: 'speedometer2', href: 'dashboard.html', any: ['sales.view', 'finance.view'] },
     { page: 'admin-dashboard', label: 'Admin console', icon: 'shield-lock', href: 'admin-dashboard.html', any: ['system.health'] },
     { page: 'approvals', label: 'Approvals', icon: 'check2-square', href: 'approvals.html', any: ['approvals.review'], badge: 'approvals' },
+    { page: 'messages', label: 'Messages', icon: 'chat-dots', href: 'messages.html', any: null, badge: 'messages' },
   ] },
   { group: 'Selling', items: [
     { page: 'sales', label: 'Sell', icon: 'cart3', href: 'sales.html', any: ['sales.create', 'sales.view'] },
@@ -25,6 +26,7 @@ export const NAV = [
     { page: 'expenses', label: 'Expenses', icon: 'receipt', href: 'expenses.html', any: ['expenses.create', 'expenses.approve'] },
     { page: 'pricing', label: 'Pricing', icon: 'tags', href: 'pricing.html', any: ['pricing.request', 'pricing.approve'] },
     { page: 'analytics', label: 'Analytics', icon: 'bar-chart-line', href: 'analytics.html', any: ['analytics.view'] },
+    { page: 'monthly-reports', label: 'Monthly reports', icon: 'calendar-check', href: 'monthly-reports.html', any: ['cash.operate', 'finance.view'] },
     { page: 'reports', label: 'Reports', icon: 'file-earmark-bar-graph', href: 'reports.html', any: ['reports.operational', 'reports.financial', 'analytics.view'] },
     { page: 'audit', label: 'Audit history', icon: 'journal-text', href: 'audit.html', any: ['audit.view'] },
   ] },
@@ -51,3 +53,6 @@ export function homeFor(me) {
   if (can(me, 'system.health') && !can(me, 'sales.view')) return 'admin-dashboard.html';
   return 'dashboard.html';
 }
+
+/** v1.7: the CEO's own requests (prices, returns, adjustments, expenses) take effect at once, with no second approver. */
+export const ceoDirect = (me) => !!me && me.roleId === 'CEO';
