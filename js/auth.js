@@ -18,11 +18,6 @@ export async function changePassword(currentPassword, newPassword, requestId) {
   session.set('bled.me', r.me);
   return r.me;
 }
-export async function demoLogin(email) {
-  const r = await call('auth.demoLogin', { email });
-  setToken(r.token); session.set('bled.me', r.me);
-  return r.me;
-}
 export async function logout() {
   try { if (getToken()) await call('auth.logout', {}); } catch { /* already signed out */ }
   setToken(null); session.del('bled.me');

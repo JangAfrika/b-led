@@ -1,6 +1,6 @@
 // API client: one POST endpoint, JSON envelope { action, requestId, token, data }.
 // Content-Type text/plain keeps it a "simple" CORS request (no preflight) for Apps Script.
-import { CONFIG, DEMO } from './config.js';
+import { CONFIG } from './config.js';
 import { uuid, store } from './utilities.js';
 
 const session = store('session');
@@ -12,27 +12,8 @@ export const NETWORK_CODES = ['NETWORK', 'TIMEOUT', 'UNCONFIRMED'];
 export function getToken() { return session.get('bled.token'); }
 export function setToken(t) { if (t) session.set('bled.token', t); else session.del('bled.token'); }
 
-let demoReady = null;
-function loadDemo() {
-  if (!demoReady) {
-    demoReady = new Promise((resolve, reject) => {
-      if (window.BLEDDemo) return resolve(window.BLEDDemo);
-      const s = document.createElement('script');
-      s.src = new URL('demo-backend.js', import.meta.url).href;
-      s.onload = () => resolve(window.BLEDDemo);
-      s.onerror = () => reject(new ApiError('NETWORK', 'The demo could not be loaded.'));
-      document.head.appendChild(s);
-    });
-  }
-  return demoReady;
-}
-
 async function transport(body) {
-  if (DEMO) {
-    const demo = await loadDemo();
-    await new Promise(r => setTimeout(r, 120)); // keep loading states visible
-    return demo.handle(JSON.stringify(body));
-  }
+  if (!CONFIG.API_URL) throw new ApiError('NOT_CONFIGURED', 'The app is not connected to its server yet. The administrator must put the Apps Script web app URL in js/config.js.');
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), CONFIG.REQUEST_TIMEOUT_MS);
   try {
@@ -88,4 +69,3 @@ async function checkStatus(id) {
   return null;
 }
 
-export async function demoApi() { return DEMO ? loadDemo() : null; }

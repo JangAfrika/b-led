@@ -2,9 +2,8 @@
 import { h, icon, mount, spinner, alertBox, errorText, confirmDialog } from './ui.js';
 import { requireAuth, logout } from './auth.js';
 import { navFor, canAny, homeFor } from './permissions.js';
-import { DEMO } from './config.js';
 import { store } from './utilities.js';
-import { call, demoApi } from './api.js';
+import { call } from './api.js';
 import { startLive, onDataChange, onMessageChange } from './live.js';
 
 const prefs = store('local');
@@ -51,7 +50,6 @@ function shell(me, page, title, main) {
   const top = h('header', { class: 'topbar' },
     h('button', { class: 'btn btn-light d-lg-none', 'aria-label': 'Open menu', onclick: () => document.body.classList.toggle('nav-open') }, icon('list')),
     h('h1', { class: 'page-title' }, title),
-    DEMO ? h('button', { class: 'btn btn-sm btn-warning demo-pill', onclick: () => demoMenu(me), title: 'Demo mode: test data only' }, icon('beaker', 'me-1'), 'Demo') : null,
     h('div', { class: 'dropdown ms-auto' },
       h('button', { class: 'btn btn-light dropdown-toggle user-btn', 'data-bs-toggle': 'dropdown', 'aria-expanded': 'false' }, icon('person-circle', 'me-2'), h('span', { class: 'd-none d-sm-inline' }, me.fullName), h('span', { class: 'badge text-bg-primary ms-2 d-none d-md-inline' }, me.roleName)),
       h('ul', { class: 'dropdown-menu dropdown-menu-end' },
@@ -71,17 +69,6 @@ async function refreshBadges(me) {
   } catch { /* badge is optional */ }
 }
 
-async function demoMenu(me) {
-  const demo = await demoApi();
-  const users = demo.fixtureUsers();
-  const body = h('div', null,
-    h('p', null, 'This is a demo with test data only. Nothing here touches the real B-LED spreadsheet.'),
-    h('div', { class: 'list-group mb-3' }, users.map(u => h('button', { class: 'list-group-item list-group-item-action d-flex justify-content-between' + (u.email === me.email ? ' active' : ''), onclick: async () => { const { demoLogin } = await import('./auth.js'); const m = await demoLogin(u.email); location.href = homeFor(m); } },
-      h('span', null, u.name), h('small', null, u.role)))),
-    h('button', { class: 'btn btn-outline-danger btn-sm', onclick: async () => { if (await confirmDialog({ title: 'Reset demo data?', body: 'All demo changes in this browser will be lost.', confirmText: 'Reset', danger: true })) { demo.reset(); location.href = 'index.html'; } } }, icon('arrow-repeat', 'me-1'), 'Reset demo data'));
-  const { modal } = await import('./ui.js');
-  modal({ title: 'Demo: switch user', body });
-}
 
 async function passwordDialog(me) {
   const { passwordForm } = await import('../components/password-form.js');
