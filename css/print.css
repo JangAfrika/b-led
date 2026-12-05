@@ -14,3 +14,6 @@ body.printing-receipt > *:not(#print-area) { display: none !important; }
 .print-only { display: block !important; }
 body.printing-invoice #print-area .invoice { max-width: none; font-size: 10.5pt; }
 body.printing-invoice #print-area * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body.printing-doc #print-area .doc { font-size: 10pt; }
+body.printing-doc #print-area * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.doc-head img, .inv-logo, .receipt-logo { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
