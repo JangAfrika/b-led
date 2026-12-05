@@ -6,7 +6,7 @@ self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Pr
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // POST API calls go straight to the network
-  if (!/\.(css|js|woff2|svg|png|jpg)$/.test(url.pathname) || url.pathname.endsWith('config.js') || url.pathname.endsWith('demo-backend.js')) return;
+  if (!/\.(css|js|woff2|svg|png|jpg)$/.test(url.pathname) || url.pathname.endsWith('config.js')) return;
   // Network first so updates show at once; the cached copy is only a fallback when offline.
   e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
 });
