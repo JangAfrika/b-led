@@ -70,7 +70,7 @@ h1, h2, h3, .h1, .h2, .h3, .h4, .h5, .h6, .stat-value, .brand strong { font-fami
   transition: width .2s ease, flex-basis .2s ease;
 }
 .brand { display: flex; flex-direction: column; gap: .5rem; align-items: center; text-align: center; padding: 1.1rem 1rem 1rem; color: #fff; }
-.brand-logo { display: block; background: #fff; border-radius: .6rem; padding: .45rem .6rem; width: 100%; max-width: 200px; }
+.brand-logo { display: block; background: #fff; border-radius: .6rem; padding: .3rem .45rem; width: 100%; max-width: 130px; }
 .brand-logo img { display: block; width: 100%; height: auto; }
 .brand-icon { display: none; }
 .sidebar.collapsed .brand-logo { display: none; }
