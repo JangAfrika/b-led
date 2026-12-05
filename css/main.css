@@ -97,7 +97,6 @@ h1, h2, h3, .h1, .h2, .h3, .h4, .h5, .h6, .stat-value, .brand strong { font-fami
 .topbar { position: sticky; top: 0; z-index: 1030; display: flex; align-items: center; gap: .75rem; padding: .7rem max(16px, 1.5rem); background: var(--bled-surface); border-bottom: 1px solid var(--bled-border); }
 .page-title { font-size: 1.3rem; margin: 0; font-weight: 600; }
 .user-btn { background: var(--bled-bg); border-color: var(--bled-border); color: var(--bled-text); }
-.demo-pill { font-weight: 600; }
 .content { padding: 1.5rem max(16px, 1.5rem) 3rem; outline: none; }
 .sidebar-backdrop { display: none; }
 
