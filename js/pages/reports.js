@@ -2,7 +2,7 @@ import { boot } from '../layout.js';
 import { h, icon, mount, card, alertBox, errorText, spinner, cell, toast } from '../ui.js';
 import { call } from '../api.js';
 import { monthStartKey, todayKey, fmtDateTime, fmtDate } from '../utilities.js';
-import { DEMO, EMBEDDED } from '../config.js';
+import { EMBEDDED } from '../config.js';
 import { brandHeader, downloadExcel } from '../brand.js';
 
 boot({ page: 'reports', title: 'Reports', any: ['reports.operational', 'reports.financial', 'analytics.view'] }, async (main) => {
@@ -17,7 +17,7 @@ boot({ page: 'reports', title: 'Reports', any: ['reports.operational', 'reports.
     h('div', { class: 'col-md-4' }, h('label', { class: 'form-label', for: 'rt' }, 'Report'), sel),
     h('div', { class: 'col-6 col-md-2' }, h('label', { class: 'form-label', for: 'rf' }, 'From'), from),
     h('div', { class: 'col-6 col-md-2' }, h('label', { class: 'form-label', for: 'rto' }, 'To'), to),
-    !DEMO ? h('div', { class: 'col-md-2' }, h('div', { class: 'form-check' }, save, h('label', { class: 'form-check-label', for: 'rs' }, 'Save the file'))) : null,
+    h('div', { class: 'col-md-2' }, h('div', { class: 'form-check' }, save, h('label', { class: 'form-check-label', for: 'rs' }, 'Save the file'))),
     h('div', { class: 'col-md-2' }, go));
 
   async function run() {

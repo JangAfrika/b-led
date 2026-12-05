@@ -1,8 +1,7 @@
 import { h, icon, mount, alertBox, errorText, spinner } from '../ui.js';
-import { CONFIG, DEMO } from '../config.js';
-import { demoLogin, loginWithGoogle, loginWithPassword, cachedMe, logout } from '../auth.js';
+import { CONFIG } from '../config.js';
+import { loginWithGoogle, loginWithPassword, cachedMe, logout } from '../auth.js';
 import { homeFor } from '../permissions.js';
-import { demoApi } from '../api.js';
 import { passwordForm, passwordInput } from '../../components/password-form.js';
 
 const app = document.getElementById('app');
@@ -12,9 +11,6 @@ const me = cachedMe();
 if (me && !reason && !me.mustChangePassword) location.replace(homeFor(me));
 
 const status = h('div', { 'aria-live': 'polite' });
-const ROLE_ICON = { 'System Administrator': ['shield-lock', 'info'], CEO: ['graph-up-arrow', 'primary'], 'Sales Manager': ['cart3', 'success'], 'Inventory Officer': ['boxes', 'warning'] };
-const ROLE_HINT = { 'System Administrator': 'Users, roles, backups and system health', CEO: 'Results, stock, approvals and forecasts', 'Sales Manager': 'Sales, payments, receipts and stock', 'Inventory Officer': 'Supplies, stock counts, movements and sales' };
-const DEMO_PASSWORD = 'Demo-pass-2026';
 
 // Email and password sign-in for accounts the System Administrator created with a password.
 const email = h('input', { class: 'form-control', type: 'email', id: 'email', name: 'email', autocomplete: 'username', required: true, maxlength: 120, placeholder: 'name@example.com' });
@@ -35,13 +31,12 @@ const divider = h('div', { class: 'or-divider my-3', role: 'separator' }, h('spa
 
 const panel = h('div', { class: 'login-card' },
   h('h2', { class: 'h3 mb-1' }, 'Sign in'),
-  h('p', { class: 'text-muted' }, DEMO ? 'Demo mode with test data only. Choose a role, or sign in with a demo email and password.' : 'Sign in with Google, or with the email and password your administrator gave you.'),
+  h('p', { class: 'text-muted' }, 'Sign in with Google, or with the email and password your administrator gave you.'),
   reason ? alertBox(reason === 'expired' ? 'Your session has ended. Please sign in again.' : reason, 'warning') : null,
   status,
-  DEMO ? h('div', { class: 'd-grid gap-2', id: 'roles' }, spinner('Preparing demo…')) : h('div', { id: 'gbtn', class: 'gbtn' }),
+  h('div', { id: 'gbtn', class: 'gbtn' }),
   divider,
   pwForm,
-  DEMO ? h('p', { class: 'small text-muted mt-2 mb-0' }, 'Demo emails: admin@demo.bled, ceo@demo.bled, sales@demo.bled, inventory@demo.bled. Password: ', h('code', null, DEMO_PASSWORD), '. To see a first sign-in, use new@demo.bled with ', h('code', null, 'Welcome-2026'), '.') : null,
   h('p', { class: 'small text-muted mt-4 mb-0' }, icon('lock', 'me-1'), 'Customers do not have accounts. Ask the System Administrator if you need access or forgot your password.'));
 
 mount(app, h('div', { class: 'login-wrap' },
@@ -70,17 +65,7 @@ if (me && me.mustChangePassword) done(me);
 function busy(on) { mount(status, on ? spinner('Signing in…') : null); }
 function showError(e) { busy(false); mount(status, alertBox(errorText(e))); }
 
-if (DEMO) {
-  demoApi().then(demo => {
-    mount(document.getElementById('roles'), demo.fixtureUsers().map(u => {
-      const [ic, tone] = ROLE_ICON[u.role] || ['person', 'primary'];
-      return h('button', { class: 'role-card', onclick: async () => { busy(true); try { const m = await demoLogin(u.email); location.href = homeFor(m); } catch (e) { showError(e); } } },
-        h('div', { class: `stat-icon tone-${tone}` }, icon(ic)),
-        h('div', null, h('div', { class: 'fw-semibold' }, u.role), h('div', { class: 'small text-muted' }, `${u.name} · ${ROLE_HINT[u.role] || ''}`)),
-        icon('chevron-right', 'ms-auto text-muted'));
-    }));
-  }).catch(showError);
-} else if (!CONFIG.GOOGLE_CLIENT_ID) {
+if (!CONFIG.GOOGLE_CLIENT_ID) {
   divider.remove(); document.getElementById('gbtn')?.remove();
 } else {
   const s = h('script', { src: 'https://accounts.google.com/gsi/client', async: true });
@@ -95,4 +80,4 @@ if (DEMO) {
   document.head.appendChild(s);
 }
 
-if ('serviceWorker' in navigator && !DEMO) { navigator.serviceWorker.register('service-worker.js').catch(() => {}); }
+if ('serviceWorker' in navigator) { navigator.serviceWorker.register('service-worker.js').catch(() => {}); }
