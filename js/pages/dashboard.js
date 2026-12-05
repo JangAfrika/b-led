@@ -27,10 +27,10 @@ boot({ page: 'dashboard', title: 'Dashboard', any: ['sales.view', 'finance.view'
     finally { running = false; lastAt = Date.now(); if (pending) { pending = false; refreshLater(); } }
     if (mine !== seq) return;
     const parts = [];
-    if (d.ceo) parts.push(ceoView(d.ceo, periodSel));
+    if (d.ceo) parts.push(ceoView(d.ceo, periodSel, me));
     if (d.staff) parts.push(staffView(d.staff, me, !!d.ceo, () => load(true)));
     mount(body, h('div', { class: 'stack' }, parts));
-    if (d.ceo) drawMonths(d.ceo.months);
+    if (d.ceo) { drawMonths(d.ceo.months); drawTrend(d.ceo.periodTrend || []); drawDonut(d.ceo.stockCounts); }
   }
   function refreshLater() {
     if (running) { pending = true; return; }
@@ -43,15 +43,6 @@ boot({ page: 'dashboard', title: 'Dashboard', any: ['sales.view', 'finance.view'
 
 /** Percentage change, or null when there is nothing to compare with. */
 function change(now, before) { return before ? Math.round((now - before) / Math.abs(before) * 1000) / 10 : null; }
-function trendChip(ch, goodWhenUp = true) {
-  if (ch === null) return h('span', { class: 'trend-chip neutral' }, 'no earlier figures');
-  const up = ch >= 0, good = up === goodWhenUp;
-  return h('span', { class: `trend-chip ${ch === 0 ? 'neutral' : good ? 'good' : 'bad'}` }, icon(ch === 0 ? 'dash' : up ? 'arrow-up-right' : 'arrow-down-right'), ` ${Math.abs(ch)}% vs previous period`);
-}
-function kpi(label, value, sub, extra, tone) {
-  return h('div', { class: `card kpi-card shadow-sm ${tone ? 'kpi-' + tone : ''}` }, h('div', { class: 'card-body' },
-    h('div', { class: 'stat-label' }, label), h('div', { class: 'kpi-value' }, value), sub ? h('div', { class: 'stat-hint' }, sub) : null, extra || null));
-}
 function factRow(label, value, note, tone) {
   return h('div', { class: 'fact-row' }, h('div', null, h('div', null, label), note ? h('div', { class: 'small text-muted' }, note) : null), h('div', { class: 'fact-value ' + (tone ? 'text-' + tone : '') }, value));
 }
@@ -75,10 +66,26 @@ function headlines(c) {
   return out;
 }
 
-function ceoView(c, periodSel) {
-  const pl = c.profitLoss, prev = c.previous, o = c.outlook, sh = c.stockHealth;
+function greeting() { const hr = new Date().getHours(); return hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening'; }
+
+/** v1.8: a coloured headline tile with a round icon, the figure and its change on the last period. */
+function tile(label, value, ic, tone, foot, href) {
+  const inner = h('div', { class: 'd-flex gap-3 align-items-center' },
+    h('div', { class: 'tile-icon' }, icon(ic)),
+    h('div', { class: 'min-w-0' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), foot ? h('div', { class: 'tile-foot' }, foot) : null));
+  return href ? h('a', { class: `ceo-tile tile-${tone} text-decoration-none`, href }, inner) : h('div', { class: `ceo-tile tile-${tone}` }, inner);
+}
+function changeFoot(ch, goodWhenUp = true, unit = '%') {
+  if (ch === null) return h('span', { class: 'text-muted' }, 'No earlier figures to compare');
+  const up = ch >= 0, good = up === goodWhenUp;
+  return h('span', null, h('span', { class: ch === 0 ? 'text-muted fw-semibold' : good ? 'up fw-semibold' : 'down fw-semibold' }, icon(ch === 0 ? 'dash' : up ? 'arrow-up' : 'arrow-down'), ` ${up && ch ? '+' : ch < 0 ? '−' : ''}${Math.abs(ch)}${unit}`), ' vs last period');
+}
+
+function ceoView(c, periodSel, me) {
+  const pl = c.profitLoss, prev = c.previous, o = c.outlook, sh = c.stockHealth, sc = c.stockCounts || { total: 0, ok: 0, low: c.lowStock, out: c.outOfStock };
   const pend = c.pendingApprovals;
   const pendTotal = Object.values(pend).reduce((a, b) => a + b, 0);
+  const marginPts = prev.netSales ? Math.round((pl.grossMarginPercent - prev.grossMarginPercent) * 10) / 10 : null;
   const attention = [
     pendTotal ? ['check2-square', `${num(pendTotal)} request(s) waiting for your approval`, 'approvals.html'] : null,
     c.outOfStock ? ['x-octagon', `${num(c.outOfStock)} product(s) out of stock`, 'inventory.html'] : null,
@@ -87,40 +94,59 @@ function ceoView(c, periodSel) {
     c.cashVariance ? ['cash-coin', `Cash drawers differ by ${money(c.cashVariance, { signed: true })}`, 'finance.html#cash'] : null,
     c.supplierBalances ? ['building', `${money(c.supplierBalances)} owed to suppliers`, 'supplies.html#all'] : null
   ].filter(Boolean);
-  return h('div', { class: 'stack' },
-    h('div', { class: 'd-flex justify-content-between align-items-center flex-wrap gap-2' },
-      h('p', { class: 'text-muted mb-0' }, `Results for ${fmtDate(c.period.from)} to ${fmtDate(c.period.to)}, compared with ${fmtDate(prev.from)} to ${fmtDate(prev.to)}. Money in Dalasi.`), periodSel),
-    card('In short', h('ul', { class: 'headline-list' }, headlines(c).map(([ic, text, tone]) => h('li', { class: 'tone-line ' + tone }, icon(ic), h('span', null, text))))),
-    h('div', { class: 'kpi-grid' },
-      kpi('Sales', money(pl.netSales), `${num(pl.salesCount)} sales · average ${money(pl.averageTransactionValue)}`, trendChip(change(pl.netSales, prev.netSales))),
-      kpi('Profit after expenses', money(pl.operatingProfit), `Gross profit ${money(pl.grossProfit)} − expenses ${money(pl.operatingExpenses)}`, trendChip(change(pl.operatingProfit, prev.operatingProfit)), pl.operatingProfit >= 0 ? 'good' : 'bad'),
-      kpi('Margin', pct(pl.grossMarginPercent), 'Share of sales left after the cost of the goods', (prev.netSales ? h('span', { class: `trend-chip ${pl.grossMarginPercent >= prev.grossMarginPercent ? 'good' : 'bad'}` }, `${pl.grossMarginPercent >= prev.grossMarginPercent ? 'up' : 'down'} ${Math.abs(Math.round((pl.grossMarginPercent - prev.grossMarginPercent) * 10) / 10)} points`) : trendChip(null))),
-      kpi('Expected next 30 days', money(o.next30Sales), `About ${money(o.next30GrossProfit)} gross profit`, h('span', { class: 'trend-chip neutral' }, o.reliable ? `based on the last ${o.basisDays} days` : `rough guide: ${o.basisDays} day(s) of history`))),
-    h('div', { class: 'grid-2' },
-      card('Sales and profit by month', h('div', { style: { height: '270px' } }, h('canvas', { id: 'months', role: 'img', 'aria-label': 'Net sales, gross profit and profit after expenses for the last six months' }))),
-      card('Forecast', h('div', null,
+  const share = (n) => sc.total ? ` (${(n / sc.total * 100).toFixed(1)}%)` : '';
+  const legendRow = (cls, label, n) => h('div', { class: 'donut-row' }, h('span', { class: 'dot ' + cls }), h('span', null, label), h('span', { class: 'ms-auto tabular fw-semibold' }, `${num(n)}${share(n)}`));
+  const quick = [
+    ['sales.html', 'cart-plus', 'New sale', 'q-blue'],
+    ['supplies.html#open', 'truck', 'Receive supply', 'q-green'],
+    ['products.html#new', 'plus-lg', 'Add product', 'q-purple'],
+    ['approvals.html', 'check2-square', pendTotal ? `Approvals (${num(pendTotal)})` : 'Approvals', 'q-amber'],
+    ['reports.html', 'bar-chart', 'View reports', 'q-grey'],
+    ['analytics.html', 'graph-up', 'Analytics', 'q-cyan']
+  ];
+  const firstName = String(me.fullName || '').split(' ')[0];
+  return h('div', { class: 'stack ceo-dash' },
+    h('div', { class: 'd-flex justify-content-between align-items-start flex-wrap gap-2' },
+      h('div', null,
+        h('h2', { class: 'ceo-greet mb-1' }, `${greeting()}${firstName ? ', ' + firstName : ''}`),
+        h('div', { class: 'text-muted' }, `Business overview for ${fmtDate(c.period.from)} to ${fmtDate(c.period.to)}, compared with ${fmtDate(prev.from)} to ${fmtDate(prev.to)}. Money in Dalasi.`)),
+      h('div', { class: 'd-flex align-items-center gap-2' }, icon('calendar3', 'text-muted'), periodSel)),
+    h('div', { class: 'ceo-tiles' },
+      tile('Total sales', money(pl.netSales), 'cart3', 'blue', changeFoot(change(pl.netSales, prev.netSales)), 'sales.html#history'),
+      tile('Profit after expenses', money(pl.operatingProfit), 'layers', pl.operatingProfit >= 0 ? 'green' : 'red', changeFoot(change(pl.operatingProfit, prev.operatingProfit)), 'finance.html'),
+      tile('Profit margin', pct(pl.grossMarginPercent), 'bar-chart-fill', 'purple', changeFoot(marginPts, true, ' pts'), 'pricing.html'),
+      tile('Units in stock', num(c.unitsOnHand), 'box-seam', 'amber', h('span', null, h('span', { class: 'text-warning-emphasis fw-semibold' }, num(c.lowStock)), ' low · ', h('span', { class: 'down fw-semibold' }, num(c.outOfStock)), ' out of stock'), 'inventory.html')),
+    h('div', { class: 'ceo-row-2' },
+      card(h('span', null, icon('graph-up-arrow', 'me-2 text-primary'), 'Sales and profit trend'), h('div', { style: { height: '280px' } }, h('canvas', { id: 'trend', role: 'img', 'aria-label': 'Sales and profit for each day of the period' }))),
+      card(h('span', null, icon('bullseye', 'me-2 text-primary'), 'Business summary'), h('ul', { class: 'headline-list' }, headlines(c).map(([ic, text, tone]) => h('li', { class: 'tone-line ' + tone }, icon(tone === 'good' ? 'check-circle-fill' : tone === 'bad' ? 'x-circle-fill' : tone === 'warn' ? 'exclamation-triangle-fill' : ic), h('span', null, text)))))),
+    h('div', { class: 'ceo-row-3' },
+      card(h('span', null, icon('box', 'me-2 text-primary'), 'Inventory status'), h('div', { class: 'donut-wrap' },
+        h('div', { class: 'donut-box' }, h('canvas', { id: 'stockDonut', role: 'img', 'aria-label': 'Products in stock, low and out of stock' }), h('div', { class: 'donut-center' }, h('strong', null, num(sc.total)), h('span', null, 'products'))),
+        h('div', { class: 'donut-legend' }, legendRow('ok', 'In stock', sc.ok), legendRow('low', 'Low stock', sc.low), legendRow('out', 'Out of stock', sc.out))),
+        { actions: h('a', { href: 'inventory.html', class: 'btn btn-sm btn-outline-primary' }, 'Stock') }),
+      card(h('span', null, icon('lightning-charge', 'me-2 text-primary'), 'Quick actions'), h('div', { class: 'ceo-quick' }, quick.map(([href, ic, label, cls]) => h('a', { class: 'ceo-q ' + cls, href }, icon(ic), h('span', null, label))))),
+      card(h('span', null, icon('graph-up', 'me-2 text-primary'), 'Forecast'), h('div', null,
+        o.reliable ? null : h('div', { class: 'forecast-note' }, icon('info-circle'), h('div', null, h('strong', null, 'Not enough sales history yet'), h('div', { class: 'small' }, `This is based on ${num(o.basisDays)} day(s) of sales. A reliable forecast needs at least 14 days.`))),
         factRow('This month so far', money(o.monthToDateSales), `Profit after expenses ${money(o.monthToDateProfit)}`),
         factRow('Expected by month end', money(o.monthProjectedSales), `${num(o.daysLeftInMonth)} day(s) left · about ${money(o.averageDailySales)} a day`),
-        factRow('Next 30 days', money(o.next30Sales), `Gross profit about ${money(o.next30GrossProfit)}`),
-        h('div', { class: 'small text-muted mt-2' }, 'Forecasts repeat the average of the last 30 days of real sales. They become more accurate as more sales are recorded.')),
+        factRow('Next 30 days', money(o.next30Sales), `Gross profit about ${money(o.next30GrossProfit)}`)),
         { actions: h('a', { href: 'analytics.html#forecast', class: 'btn btn-sm btn-outline-primary' }, 'Details') })),
     h('div', { class: 'grid-2' },
-      card('Stock', h('div', null,
+      card('Needs your attention', attention.length ? h('div', { class: 'list-group list-group-flush' }, attention.map(([ic, text, href]) => h('a', { class: 'list-group-item list-group-item-action d-flex gap-2 align-items-center', href }, icon(ic), h('span', null, text), icon('chevron-right', 'ms-auto text-muted')))) : emptyState('All clear')),
+      card('Money in stock', h('div', null,
         factRow('Stock value at cost', money(sh.costValue), `${num(sh.units)} units on hand`),
         factRow('Stock value at selling price', money(sh.sellingValue), sh.unpricedUnits ? `${num(sh.unpricedUnits)} unpriced unit(s) not included` : null),
         factRow('Profit waiting in stock', money(sh.potentialProfit), 'If everything sells at today’s prices', sh.potentialProfit >= 0 ? 'success' : 'danger'),
         factRow('Stock lasts about', sh.daysOfCover === null ? 'No sales yet' : `${num(sh.daysOfCover)} days`, 'At the last 30 days’ rate of sale'),
-        factRow('Low / out of stock', `${num(c.lowStock)} / ${num(c.outOfStock)}`, null, c.outOfStock ? 'danger' : null),
-        sh.slowMovingValue ? factRow('Not selling (60 days)', money(sh.slowMovingValue), 'Money tied up in slow stock', 'warning') : null),
-        { actions: h('a', { href: 'inventory.html', class: 'btn btn-sm btn-outline-primary' }, 'Stock') }),
+        sh.slowMovingValue ? factRow('Not selling (60 days)', money(sh.slowMovingValue), 'Money tied up in slow stock', 'warning') : null))),
+    h('div', { class: 'grid-2' },
+      card('Best sellers (90 days)', c.bestSellers.length ? h('table', { class: 'table table-sm mb-0' }, h('thead', null, h('tr', null, h('th', null, 'Product'), h('th', { class: 'text-end' }, 'Units'), h('th', { class: 'text-end' }, 'Sales'), h('th', { class: 'text-end' }, 'Profit'))),
+        h('tbody', null, c.bestSellers.map(b => h('tr', null, h('td', null, b.ProductName), h('td', { class: 'text-end tabular' }, num(b.Units90)), h('td', { class: 'text-end tabular' }, money(b.Revenue90)), h('td', { class: 'text-end tabular' }, money(b.GrossProfit90)))))) : emptyState('No sales yet'),
+        { actions: h('a', { href: 'analytics.html', class: 'btn btn-sm btn-outline-primary' }, 'Analytics') }),
       card('Order soon', o.orderSoon.length ? h('ul', { class: 'list-group list-group-flush' }, o.orderSoon.map(r => h('li', { class: 'list-group-item d-flex justify-content-between gap-2' },
         h('span', null, r.ProductName, h('div', { class: 'small text-muted' }, `${num(r.OnHand)} left${r.DaysOfCover !== null ? ` · lasts about ${num(r.DaysOfCover)} day(s)` : ''}`)), h('span', { class: 'fw-semibold text-nowrap' }, `Order ${num(r.SuggestedOrder)}`))))
         : emptyState('Nothing needs ordering'), { actions: h('a', { href: 'analytics.html#forecast', class: 'btn btn-sm btn-outline-primary' }, 'All') })),
-    h('div', { class: 'grid-2' },
-      card('Needs your attention', attention.length ? h('div', { class: 'list-group list-group-flush' }, attention.map(([ic, text, href]) => h('a', { class: 'list-group-item list-group-item-action d-flex gap-2 align-items-center', href }, icon(ic), h('span', null, text), icon('chevron-right', 'ms-auto text-muted')))) : emptyState('All clear')),
-      card('Best sellers (90 days)', c.bestSellers.length ? h('table', { class: 'table table-sm mb-0' }, h('thead', null, h('tr', null, h('th', null, 'Product'), h('th', { class: 'text-end' }, 'Units'), h('th', { class: 'text-end' }, 'Sales'), h('th', { class: 'text-end' }, 'Profit'))),
-        h('tbody', null, c.bestSellers.map(b => h('tr', null, h('td', null, b.ProductName), h('td', { class: 'text-end tabular' }, num(b.Units90)), h('td', { class: 'text-end tabular' }, money(b.Revenue90)), h('td', { class: 'text-end tabular' }, money(b.GrossProfit90)))))) : emptyState('No sales yet'),
-        { actions: h('a', { href: 'analytics.html', class: 'btn btn-sm btn-outline-primary' }, 'Analytics') })));
+    card('Sales and profit by month', h('div', { style: { height: '270px' } }, h('canvas', { id: 'months', role: 'img', 'aria-label': 'Net sales, gross profit and profit after expenses for the last six months' }))));
 }
 
 function staffView(s, me, compact, reload) {
@@ -234,6 +260,48 @@ async function drawMonths(months) {
         plugins: { legend: { labels: { color: c.text, boxWidth: 12 } }, tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: D ${ctx.parsed.y.toLocaleString('en-GB', { minimumFractionDigits: 2 })}` } } },
         scales: { x: { ticks: { color: c.text }, grid: { display: false } }, y: { ticks: { color: c.text, callback: v => 'D ' + Number(v).toLocaleString('en-GB') }, grid: { color: c.grid } } }
       }
+    });
+  } catch { el.replaceWith(h('p', { class: 'text-muted' }, 'The chart could not be loaded.')); }
+}
+
+/** v1.8: daily sales (blue) and profit (green) lines with a soft fill. */
+async function drawTrend(days) {
+  const el = document.getElementById('trend');
+  if (!el) return;
+  try {
+    const Chart = await loadChart();
+    const c = chartColors();
+    const fill = (rgb) => (ctx) => { const { chart } = ctx; const a = chart.chartArea; if (!a) return `rgba(${rgb},.12)`; const g = chart.ctx.createLinearGradient(0, a.top, 0, a.bottom); g.addColorStop(0, `rgba(${rgb},.28)`); g.addColorStop(1, `rgba(${rgb},0)`); return g; };
+    const label = d => new Date(d.date + 'T12:00:00Z').toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+    new Chart(el, {
+      type: 'line',
+      data: {
+        labels: days.map(label),
+        datasets: [
+          { label: 'Sales', data: days.map(d => d.revenue / 100), borderColor: '#1e6fff', backgroundColor: fill('30,111,255'), fill: true, cubicInterpolationMode: 'monotone', pointRadius: days.length > 31 ? 0 : 3, pointBackgroundColor: '#fff', borderWidth: 2.5 },
+          { label: 'Profit', data: days.map(d => d.profit / 100), borderColor: '#1a9e5b', backgroundColor: fill('26,158,91'), fill: true, cubicInterpolationMode: 'monotone', pointRadius: days.length > 31 ? 0 : 3, pointBackgroundColor: '#fff', borderWidth: 2.5 }
+        ]
+      },
+      options: {
+        maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'top', align: 'end', labels: { color: c.text, boxWidth: 12, usePointStyle: true } }, tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: D ${ctx.parsed.y.toLocaleString('en-GB', { minimumFractionDigits: 2 })}` } } },
+        scales: { x: { ticks: { color: c.text, maxTicksLimit: 10 }, grid: { display: false } }, y: { beginAtZero: true, ticks: { color: c.text, callback: v => 'D ' + Number(v).toLocaleString('en-GB') }, grid: { color: c.grid } } }
+      }
+    });
+  } catch { el.replaceWith(h('p', { class: 'text-muted' }, 'The chart could not be loaded.')); }
+}
+
+/** v1.8: products in stock / low / out as a doughnut. */
+async function drawDonut(sc) {
+  const el = document.getElementById('stockDonut');
+  if (!el || !sc) return;
+  try {
+    const Chart = await loadChart();
+    const empty = !sc.total;
+    new Chart(el, {
+      type: 'doughnut',
+      data: { labels: ['In stock', 'Low stock', 'Out of stock'], datasets: [{ data: empty ? [1] : [sc.ok, sc.low, sc.out], backgroundColor: empty ? ['#e3e8ef'] : ['#22b35e', '#f5b800', '#e5484d'], borderWidth: 0 }] },
+      options: { cutout: '68%', maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: !empty } } }
     });
   } catch { el.replaceWith(h('p', { class: 'text-muted' }, 'The chart could not be loaded.')); }
 }
