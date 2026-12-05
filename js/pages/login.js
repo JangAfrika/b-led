@@ -46,7 +46,7 @@ const panel = h('div', { class: 'login-card' },
 
 mount(app, h('div', { class: 'login-wrap' },
   h('section', { class: 'login-art' },
-    h('div', { class: 'd-flex align-items-center gap-2' }, h('img', { src: 'assets/logo.svg', alt: '', width: 40, height: 40 }), h('strong', { class: 'fs-5' }, 'B-LED')),
+    h('div', { class: 'login-brand' }, h('span', { class: 'brand-logo' }, h('img', { src: 'assets/bled-logo.jpg', alt: 'Barcelona LED' })), h('strong', { class: 'login-brand-title' }, 'B-LED Management System')),
     h('div', null, h('div', { class: 'lumen-bar mb-3', 'aria-hidden': 'true' }, h('span'), h('span'), h('span'), h('span'), h('span'), h('span')),
       h('h1', null, 'Every unit and every sale, accounted for.'),
       h('p', { class: 'hide-sm' }, 'Stock, sales, supplies and finance for Barcelona LED. Prices in Dalasi, times in Banjul.')),

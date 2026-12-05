@@ -99,7 +99,7 @@ boot({ page: 'messages', title: 'Messages' }, async (main) => {
     composer = h('textarea', { class: 'form-control chat-input', rows: 1, maxlength: 2000, placeholder: t.type === 'ANNOUNCEMENT' ? 'Write an announcement for everyone…' : 'Type a message…', 'aria-label': 'Message' });
     composer.value = keepText;
     composer.addEventListener('input', autoGrow);
-    composer.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); send(); } if (e.key === 'Escape' && editing) cancelEdit(); });
+    composer.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } if (e.key === 'Escape' && editing) cancelEdit(); });
     const sendBtn = h('button', { class: 'btn btn-primary chat-send', 'aria-label': 'Send', onclick: send }, icon('send-fill'));
     editBar = h('div', { class: 'chat-editbar', hidden: true });
     const compose = t.canPost === false
@@ -172,7 +172,18 @@ boot({ page: 'messages', title: 'Messages' }, async (main) => {
     const body = composer.value.trim();
     if (!body || sending) return;
     sending = true;
-    composer.disabled = true;
+    // Show the message at once (greyed "Sending…"); the real one replaces it when the server confirms.
+    let pending = null;
+    if (!editing) {
+      pending = h('div', { class: 'bubble-wrap mine pending' }, h('div', { class: 'bubble mine' },
+        thread && thread.type !== 'DIRECT' ? h('div', { class: 'bubble-name' }, 'You') : null,
+        h('div', { class: 'bubble-text' }, body), h('div', { class: 'bubble-time' }, 'Sending…')));
+      scroller.querySelector('.chat-empty')?.remove();
+      scroller.appendChild(pending);
+      scroller.scrollTop = scroller.scrollHeight;
+      composer.value = '';
+      autoGrow.call(composer);
+    } else composer.disabled = true;
     try {
       if (editing) {
         await call('messages.edit', { messageId: editing.id, body }, { requestId: uuid() });
@@ -180,18 +191,16 @@ boot({ page: 'messages', title: 'Messages' }, async (main) => {
         composer.value = '';
       } else if (current.toUserId) {
         const r = await call('messages.send', { toUserId: current.toUserId, body }, { requestId: uuid() });
-        composer.value = '';
         current = { id: r.conversationId };
         await loadInbox(true);
       } else {
         await call('messages.send', { conversationId: current.id, body }, { requestId: uuid() });
-        composer.value = '';
       }
       thread = null;
       await openConversation(current, true);
       if (scroller) scroller.scrollTop = scroller.scrollHeight;
       loadInbox(true);
-    } catch (e) { toast(errorText(e), 'danger'); }
+    } catch (e) { if (pending) { pending.remove(); if (!composer.value) composer.value = body; } toast(errorText(e), 'danger'); }
     finally { sending = false; if (composer) { composer.disabled = false; composer.focus(); autoGrow.call(composer); } }
   }
 
