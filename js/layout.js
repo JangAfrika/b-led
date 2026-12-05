@@ -43,7 +43,7 @@ function shell(me, page, title, main) {
     g.items.map(i => h('a', { class: 'nav-link' + (i.page === page ? ' active' : ''), href: i.href, 'aria-current': i.page === page ? 'page' : null, title: i.label },
       icon(i.icon), h('span', { class: 'nav-text' }, i.label), i.badge ? h('span', { class: 'badge rounded-pill text-bg-warning nav-badge', 'data-badge': i.badge, hidden: true }) : null)))));
   const sidebar = h('aside', { class: 'sidebar' + (collapsed ? ' collapsed' : ''), id: 'sidebar' },
-    h('div', { class: 'brand' }, h('span', { class: 'brand-logo' }, h('img', { src: 'assets/bled-logo.jpg', alt: 'Barcelona LED' })), h('img', { class: 'brand-icon', src: 'assets/favicon.svg', alt: 'Barcelona LED', width: 40, height: 40 }), h('div', { class: 'brand-text' }, h('strong', null, 'B-LED Management System'))),
+    h('div', { class: 'brand' }, h('span', { class: 'brand-logo' }, h('img', { src: 'assets/bled-logo.jpg', alt: 'Barcelona LED' })), h('img', { class: 'brand-icon', src: 'assets/favicon.svg', alt: 'Barcelona LED', width: 40, height: 40 }), h('div', { class: 'brand-text' }, h('strong', null, 'B-LED'))),
     nav,
     h('button', { class: 'btn btn-sm collapse-btn d-none d-lg-flex', 'aria-label': 'Collapse menu', onclick: () => { sidebar.classList.toggle('collapsed'); prefs.set('bled.sidebarCollapsed', sidebar.classList.contains('collapsed')); } }, icon('chevron-double-left'), h('span', { class: 'nav-text' }, 'Collapse menu')));
   const backdrop = h('div', { class: 'sidebar-backdrop', onclick: () => document.body.classList.remove('nav-open') });
