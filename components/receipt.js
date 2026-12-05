@@ -1,10 +1,12 @@
 // Sales receipt (screen preview and 80 mm till print) and the A4 sales invoice with the logo.
 import { h, mount } from '../js/ui.js';
 import { money, fmtDateTime, METHOD_LABEL } from '../js/utilities.js';
+import { LOGO_URL } from '../js/brand.js';
 
 export function receiptNode(r) {
   const row = (a, b, cls = '') => h('div', { class: 'r-row ' + cls }, h('span', null, a), h('span', null, b));
   return h('div', { class: 'receipt' },
+    h('img', { src: LOGO_URL, alt: 'Barcelona LED', class: 'receipt-logo' }),
     h('h3', null, r.business?.name || 'Barcelona LED'),
     r.business?.address ? h('div', { class: 'center small' }, r.business.address) : null,
     r.business?.phone ? h('div', { class: 'center small' }, 'Tel ' + r.business.phone) : null,
@@ -64,13 +66,12 @@ export function amountInWords(minor) {
 /** A4 sales invoice: logo, business details, customer, item table, totals and payments. */
 export function invoiceNode(r) {
   const b = r.business || {};
-  const logo = new URL('../assets/logo.svg', import.meta.url).href;
   const anyDiscount = r.lines.some(l => l.discount);
   const tr = (cells) => h('tr', null, cells);
   const totalRow = (label, value, cls = '') => h('tr', { class: cls }, h('th', { scope: 'row' }, label), h('td', null, value));
   return h('div', { class: 'invoice' },
     h('header', { class: 'inv-head' },
-      h('div', { class: 'inv-brand' }, h('img', { src: logo, alt: '', class: 'inv-logo' }),
+      h('div', { class: 'inv-brand' }, h('img', { src: LOGO_URL, alt: 'Barcelona LED', class: 'inv-logo' }),
         h('div', null, h('div', { class: 'inv-business' }, b.name || 'Barcelona LED'),
           b.address ? h('div', null, b.address) : null,
           b.phone ? h('div', null, 'Tel ' + b.phone) : null,
@@ -106,6 +107,9 @@ export function invoiceNode(r) {
       h('div', null, 'Goods sold are covered by the stated warranty. Keep this invoice for returns and warranty claims.')));
 }
 
+/** Print any document (report, monthly report) on A4 through the print area. */
+export function printDocument(node) { printNode(h('div', { class: 'doc' }, node), 'printing-doc'); }
+
 function printNode(node, cls) {
   const area = document.getElementById('print-area');
   mount(area, node);
@@ -119,13 +123,4 @@ function printNode(node, cls) {
 
 export function printInvoice(r) { printNode(invoiceNode(r), 'printing-invoice'); }
 
-export function printReceipt(r) {
-  const area = document.getElementById('print-area');
-  mount(area, receiptNode(r));
-  area.hidden = false;
-  document.body.classList.add('printing-receipt');
-  const done = () => { document.body.classList.remove('printing-receipt'); area.hidden = true; window.removeEventListener('afterprint', done); };
-  window.addEventListener('afterprint', done);
-  window.print();
-  setTimeout(done, 1500);
-}
+export function printReceipt(r) { printNode(receiptNode(r), 'printing-till'); }
