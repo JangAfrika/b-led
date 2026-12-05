@@ -161,13 +161,26 @@ export function combobox({ label, required, placeholder = 'Type to search…', s
   const input = h('input', { class: 'form-control', id, type: 'search', placeholder, autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': id + 'l', value: value || '' });
   const list = h('div', { class: 'list-group combo-list shadow-sm', id: id + 'l', role: 'listbox', hidden: true });
   let items = [], active = -1;
-  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); };
+  // The list floats over the page (position: fixed), so a table or dialog that scrolls cannot cut it off.
+  // It opens below the box, or above it when there is more room there.
+  const place = () => {
+    if (list.hidden) return;
+    const r = input.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+    const up = below < 220 && above > below;
+    const room = Math.max(120, Math.min(320, up ? above : below));
+    Object.assign(list.style, { left: r.left + 'px', width: r.width + 'px', maxHeight: room + 'px', top: up ? '' : (r.bottom + 2) + 'px', bottom: up ? (window.innerHeight - r.top + 2) + 'px' : '' });
+  };
+  const onMove = () => { if (!input.isConnected) { close(); return; } place(); };
+  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); window.removeEventListener('scroll', onMove, true); window.removeEventListener('resize', onMove); };
   const show = async () => {
     const q = input.value.trim();
     items = await search(q);
     mount(list, items.length ? items.map((it, i) => h('button', { type: 'button', class: 'list-group-item list-group-item-action', role: 'option', onmousedown: e => { e.preventDefault(); pick(i); } }, render(it)))
       : h('div', { class: 'list-group-item text-muted small' }, q ? 'No matches' : 'Start typing'));
     list.hidden = false; input.setAttribute('aria-expanded', 'true'); active = -1;
+    place();
+    window.addEventListener('scroll', onMove, true); window.addEventListener('resize', onMove);
   };
   const pick = i => { const it = items[i]; if (!it) return; onPick(it, input); close(); };
   input.addEventListener('input', debounce(show, 200));
