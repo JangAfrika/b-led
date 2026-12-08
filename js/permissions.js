@@ -4,6 +4,7 @@ export const NAV = [
   { group: 'Overview', items: [
     { page: 'dashboard', label: 'Dashboard', icon: 'speedometer2', href: 'dashboard.html', any: ['sales.view', 'finance.view'] },
     { page: 'admin-dashboard', label: 'Admin console', icon: 'shield-lock', href: 'admin-dashboard.html', any: ['system.health'] },
+    { page: 'live-monitor', label: 'Live monitor', icon: 'broadcast', href: 'live-monitor.html', any: ['monitor.view'] },
     { page: 'approvals', label: 'Approvals', icon: 'check2-square', href: 'approvals.html', any: ['approvals.review'], badge: 'approvals' },
     { page: 'messages', label: 'Messages', icon: 'chat-dots', href: 'messages.html', any: null, badge: 'messages' },
   ] },

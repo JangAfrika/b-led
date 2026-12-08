@@ -1,10 +1,10 @@
 // Application shell: collapsible sidebar, top bar, role-based navigation.
 import { h, icon, mount, spinner, alertBox, errorText, confirmDialog } from './ui.js';
 import { requireAuth, logout } from './auth.js';
-import { navFor, canAny, homeFor } from './permissions.js';
+import { navFor, canAny, homeFor, can } from './permissions.js';
 import { store } from './utilities.js';
 import { call } from './api.js';
-import { startLive, onDataChange, onMessageChange } from './live.js';
+import { startLive, onDataChange, onMessageChange, setLivePage, onOnlineChange, ensureLocation, onLocationLost } from './live.js';
 
 const prefs = store('local');
 
@@ -15,13 +15,18 @@ export async function boot({ page, title, any }, render) {
   try { me = await requireAuth(); }
   catch (e) { mount(app, h('div', { class: 'container py-5' }, alertBox(errorText(e)), h('a', { class: 'btn btn-primary', href: 'index.html' }, 'Go to sign in'))); return; }
   if (any && !canAny(me, any)) { location.replace(homeFor(me)); return; }
+  // v1.9.1 (owner's rule): staff must share their location to use B-LED. The administrator who watches the monitor is not blocked.
+  if (!can(me, 'monitor.view')) await locationGate(app, me);
   const main = h('main', { id: 'main', class: 'content', tabindex: '-1' });
   mount(app, shell(me, page, title, main));
   document.title = `${title} · B-LED`;
   try { await render(main, me); }
   catch (e) { mount(main, alertBox(errorText(e))); console.error(e); }
   refreshBadges(me);
+  setLivePage(page, title);
   startLive();
+  if (!can(me, 'monitor.view')) onLocationLost(() => location.reload());
+  if (can(me, 'monitor.view')) watchOnline(me);
   onDataChange(() => refreshBadges(me));
   refreshMessageBadge();
   onMessageChange(refreshMessageBadge);
@@ -82,4 +87,47 @@ async function passwordDialog(me) {
 export function pageHeader(subtitle, ...actions) {
   return h('div', { class: 'd-flex flex-wrap gap-2 justify-content-between align-items-center mb-3' },
     h('p', { class: 'text-muted mb-0' }, subtitle), h('div', { class: 'd-flex flex-wrap gap-2' }, actions));
+}
+
+/* ---------------------------------------------------------------- v1.9 live monitor helpers */
+
+/** Block the app until the browser gives the location. Only a refusal blocks; a device that cannot find its position is let in. */
+async function locationGate(app, me) {
+  for (;;) {
+    mount(app, spinner('Location is required to use B-LED. Press Allow.'));
+    const r = await ensureLocation();
+    if (r !== 'denied') return;
+    await new Promise((resolve) => {
+      const again = h('button', { class: 'btn btn-primary', onclick: resolve }, icon('geo-alt', 'me-1'), 'Try again');
+      mount(app, h('div', { class: 'container py-5', style: { maxWidth: '560px' } }, h('div', { class: 'card shadow-sm' }, h('div', { class: 'card-body p-4 text-center' },
+        h('img', { src: 'assets/bled-logo.jpg', alt: 'Barcelona LED', style: { maxWidth: '120px' }, class: 'mb-3' }),
+        h('h1', { class: 'h5' }, 'Location is required to use B-LED'),
+        h('p', { class: 'text-muted' }, 'Location is blocked for this site. Allow it, then press Try again.'),
+        h('ul', { class: 'text-start small text-muted' },
+          h('li', null, h('strong', null, 'Phone (Chrome): '), 'tap the icon left of the web address → Permissions → Location → Allow.'),
+          h('li', null, h('strong', null, 'iPhone (Safari): '), 'Settings → Privacy & Security → Location Services → Safari Websites → While Using; then tap "aA" in the address bar → Website Settings → Location → Allow.'),
+          h('li', null, h('strong', null, 'Computer: '), 'click the padlock left of the web address → Location → Allow.')),
+        h('div', { class: 'd-flex gap-2 justify-content-center' }, again, h('button', { class: 'btn btn-outline-secondary', onclick: logout }, 'Sign out'))))));
+    });
+  }
+}
+
+let onlineSeen = null;
+/** Administrator: a pop-up (and a short sound) the moment someone comes online, on every page. */
+function watchOnline(me) {
+  const holder = h('div', { class: 'mon-online-toast', 'aria-live': 'polite', 'data-mon-ignore': '' });
+  document.body.appendChild(holder);
+  onOnlineChange((list) => {
+    const ids = new Set(list.map(u => u.id));
+    if (onlineSeen === null) { onlineSeen = ids; return; }   // people already online when the page opened are not announced
+    list.filter(u => !onlineSeen.has(u.id) && u.id !== me.userId).forEach(u => {
+      const item = h('div', { class: 'item' }, h('span', { class: 'mon-dot online' }), h('span', null, h('strong', null, u.name), ' is online'),
+        h('a', { class: 'ms-2 link-light small', href: 'live-monitor.html' }, 'Watch'));
+      holder.appendChild(item);
+      setTimeout(() => item.remove(), 8000);
+      try { const a = new (window.AudioContext || window.webkitAudioContext)(); const o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.value = 0.05; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.12); } catch { /* no sound */ }
+      try { if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible') new Notification('B-LED', { body: `${u.name} is online`, icon: 'assets/favicon.svg' }); } catch { /* optional */ }
+    });
+    onlineSeen = ids;
+  });
 }
