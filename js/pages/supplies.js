@@ -29,7 +29,21 @@ boot({ page: 'supplies', title: 'Supplies', any: ['purchases.view'] }, async (ma
     rowActions: (r) => can(me, 'supplies.receive') && r.OutstandingUnits > 0 ? h('button', { class: 'btn btn-sm btn-primary', onclick: () => openPurchase(ctx, r.PurchaseID, table, true) }, icon('box-arrow-in-down', 'me-1'), 'Receive') : null,
     empty: { title: 'No purchases waiting for delivery', hint: 'Record a supplier invoice to start.' }
   });
-  mount(main, card(null, table));
+  // v1.9.4: today's live exchange rates, always visible to whoever records supplies.
+  const fxBar = h('div', { class: 'fx-bar d-flex flex-wrap align-items-center gap-3 mb-3 small' });
+  const showRates = async () => {
+    mount(fxBar, h('span', { class: 'text-muted' }, icon('currency-exchange', 'me-1'), 'Fetching today\'s exchange rates…'));
+    try {
+      const r = await call('fx.rates', {});
+      const part = (c, sign) => { const x = r.rates[c]; return x ? h('span', { class: 'fx-chip' }, h('strong', null, `1 ${sign} = D ${Number(x.rate).toLocaleString('en-GB', { maximumFractionDigits: 4 })}`)) : h('span', { class: 'fx-chip text-danger' }, `${c}: not available`); };
+      const src = r.rates.EUR || r.rates.USD;
+      mount(fxBar, icon('currency-exchange', 'text-primary'), h('span', { class: 'fw-semibold' }, 'Live exchange rates'), part('EUR', '€'), part('USD', '$'),
+        h('span', { class: 'text-muted' }, src ? `${src.source}${src.asOf ? ' · ' + String(src.asOf).replace(/ \+0000$/, '').slice(0, 25) : ''}` : 'No rate service could be reached from the server.'),
+        h('button', { class: 'btn btn-sm btn-link p-0', onclick: showRates }, icon('arrow-repeat', 'me-1'), 'Refresh'));
+    } catch (e) { mount(fxBar, h('span', { class: 'text-danger' }, icon('exclamation-triangle', 'me-1'), 'Exchange rates: ', errorText(e))); }
+  };
+  if (can(me, 'purchases.create') || can(me, 'inventory.cost.view')) showRates();
+  mount(main, can(me, 'purchases.create') || can(me, 'inventory.cost.view') ? fxBar : null, card(null, table));
 });
 
 function newPurchase(ctx, table) {
