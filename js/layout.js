@@ -4,6 +4,7 @@ import { requireAuth, logout } from './auth.js';
 import { navFor, canAny, homeFor, can } from './permissions.js';
 import { store } from './utilities.js';
 import { call } from './api.js';
+import { pushState, enablePush, disablePush, refreshPush, onForegroundPush, pushNotNow, pushDismissed } from './push.js';
 import { startLive, onDataChange, onMessageChange, setLivePage, onOnlineChange, ensureLocation, onLocationLost } from './live.js';
 
 const prefs = store('local');
@@ -30,6 +31,11 @@ export async function boot({ page, title, any }, render) {
   onDataChange(() => refreshBadges(me));
   refreshMessageBadge();
   onMessageChange(refreshMessageBadge);
+  // v1.10 push notifications
+  if (!document.querySelector('link[rel="apple-touch-icon"]')) document.head.appendChild(h('link', { rel: 'apple-touch-icon', href: 'assets/icon-192.png' }));
+  refreshPush(me);
+  onForegroundPush(showForegroundPush);
+  pushBanner(main, me);
 }
 
 /** v1.7: unread messages badge on the Messages menu item. Other pages can call it after reading a conversation. */
@@ -61,6 +67,7 @@ function shell(me, page, title, main) {
         h('li', null, h('span', { class: 'dropdown-item-text small text-muted' }, me.email)),
         h('li', null, h('hr', { class: 'dropdown-divider' })),
         h('li', null, h('button', { class: 'dropdown-item', onclick: () => passwordDialog(me) }, icon('key', 'me-2'), me.hasPassword ? 'Change password' : 'Set a password')),
+        h('li', null, h('button', { class: 'dropdown-item', onclick: () => notificationsDialog(me) }, icon('bell', 'me-2'), 'Notifications')),
         h('li', null, h('button', { class: 'dropdown-item', onclick: logout }, icon('box-arrow-right', 'me-2'), 'Sign out')))));
   return h('div', { class: 'layout' }, h('a', { class: 'visually-hidden-focusable skip-link', href: '#main' }, 'Skip to content'), sidebar, backdrop, h('div', { class: 'main-col' }, top, main));
 }
@@ -130,4 +137,61 @@ function watchOnline(me) {
     });
     onlineSeen = ids;
   });
+}
+
+/* ---------------------------------------------------------------- v1.10 push notifications */
+
+const PUSH_HELP = {
+  'ios-home-screen': 'On iPhone and iPad, notifications work only when B-LED is on the Home Screen: in Safari tap Share → "Add to Home Screen", open B-LED from the new icon, then turn notifications on there.',
+  unsupported: 'This browser cannot show notifications. Use Chrome, Edge or Firefox (on iPhone: from the Home Screen).',
+  blocked: 'Notifications are blocked for B-LED in this browser. Allow them in the site settings (padlock or "aA" next to the address), then come back here.'
+};
+
+/** A notification that arrives while B-LED is open in front: show it as a pop-up with a link. */
+async function showForegroundPush(d) {
+  const { toast } = await import('./ui.js');
+  toast(h('span', null, h('strong', null, d.title || 'B-LED'), d.body ? ' · ' + d.body : '', d.link ? h('a', { class: 'ms-2 link-light', href: d.link }, 'Open') : null), 'info');
+}
+
+/** Once per device: a small banner offering to turn notifications on. "Not now" hides it; the menu still has it. */
+function pushBanner(main, me) {
+  const st = pushState();
+  if (pushDismissed() || st === 'on' || st === 'blocked' || st === 'unsupported') return;
+  const bar = h('div', { class: 'alert alert-info d-flex flex-wrap align-items-center gap-2 py-2 push-banner', role: 'status' },
+    icon('bell'), h('span', { class: 'me-auto' }, st === 'ios-home-screen' ? 'Get B-LED notifications on this iPhone: add B-LED to the Home Screen first.' : 'Get B-LED notifications on this device, even when B-LED is closed.'),
+    h('button', { class: 'btn btn-sm btn-primary', onclick: () => notificationsDialog(me, () => bar.remove()) }, st === 'ios-home-screen' ? 'How' : 'Turn on'),
+    h('button', { class: 'btn btn-sm btn-outline-secondary', onclick: () => { pushNotNow(); bar.remove(); } }, 'Not now'));
+  main.prepend(bar);
+}
+
+async function notificationsDialog(me, onOn) {
+  const { modal, toast } = await import('./ui.js');
+  const body = h('div');
+  const m = modal({ title: 'Notifications', body });
+  const render = (msg, kind) => {
+    const st = pushState();
+    const status = h('p', null, h('strong', null, 'On this device: '), st === 'on' ? 'On' : st === 'blocked' ? 'Blocked' : st === 'ios-home-screen' ? 'Add to Home Screen first' : st === 'unsupported' ? 'Not available' : 'Off');
+    const what = h('div', { class: 'small text-muted mb-3' }, h('div', null, 'You are told about:'), h('ul', { class: 'mb-0' },
+      h('li', null, 'new messages to you and new announcements'),
+      h('li', null, 'your requests being approved or refused'),
+      can(me, 'approvals.review') || me.roleId === 'CEO' ? h('li', null, 'approvals waiting for you and monthly reports submitted') : null,
+      can(me, 'monitor.view') ? h('li', null, 'staff coming online') : null));
+    const turnOn = h('button', { class: 'btn btn-primary', onclick: async () => {
+      turnOn.disabled = true; turnOn.textContent = 'Turning on…';
+      try {
+        const r = await enablePush(me);
+        render(r && r.configured === false ? 'This device is ready, but the server is not set up yet (FCM_SERVICE_ACCOUNT). Notifications start once it is.' : 'Notifications are on for this device.', r && r.configured === false ? 'warning' : 'success');
+        if (onOn) onOn();
+      } catch (e) { render(e.message || String(e), 'danger'); }
+    } }, icon('bell', 'me-1'), 'Turn on notifications');
+    const test = h('button', { class: 'btn btn-outline-primary', onclick: async () => {
+      test.disabled = true;
+      try { await call('push.test', {}); toast('Test sent. It should appear in a few seconds.'); } catch (e) { render(errorText(e), 'danger'); }
+      test.disabled = false;
+    } }, 'Send me a test');
+    const off = h('button', { class: 'btn btn-outline-secondary', onclick: async () => { await disablePush(); render('Notifications are off for this device.', 'info'); } }, 'Turn off');
+    mount(body, h('div', null, msg ? alertBox(msg, kind) : null, status, PUSH_HELP[st] ? h('p', { class: 'text-muted' }, PUSH_HELP[st]) : null, what,
+      h('div', { class: 'd-flex flex-wrap gap-2' }, st === 'off' ? turnOn : null, st === 'on' ? test : null, st === 'on' ? off : null, h('button', { class: 'btn btn-link', onclick: () => m.close() }, 'Close'))));
+  };
+  render();
 }

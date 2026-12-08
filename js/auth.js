@@ -19,6 +19,7 @@ export async function changePassword(currentPassword, newPassword, requestId) {
   return r.me;
 }
 export async function logout() {
+  try { const { forgetPushOnSignOut } = await import('./push.js'); await forgetPushOnSignOut(); } catch { /* push is optional */ }
   try { if (getToken()) await call('auth.logout', {}); } catch { /* already signed out */ }
   setToken(null); session.del('bled.me');
   location.href = 'index.html';
