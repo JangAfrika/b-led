@@ -78,7 +78,7 @@ boot({ page: 'monthly-reports', title: 'Monthly reports', any: ['cash.operate', 
   }
 
   function renderList() {
-    if (!info.items.length) { mount(listBox, card('Submitted reports', emptyState('No monthly reports yet', info.mustSubmit ? 'Generate your first report above.' : 'Reports from the Sales Manager and the Inventory Officer appear here.'))); return; }
+    if (!info.items.length) { mount(listBox, card('Submitted reports', emptyState('No monthly reports yet', info.mustSubmit ? 'Generate your first report above.' : 'Reports from the Sales Manager and the Store & Inventory Manager appear here.'))); return; }
     mount(listBox, card(info.canReview ? 'All monthly reports' : 'Your monthly reports', h('ul', { class: 'list-group list-group-flush' }, info.items.map(i =>
       h('li', { class: 'list-group-item list-group-item-action d-flex flex-wrap justify-content-between gap-2 align-items-center', role: 'button', tabindex: '0', onclick: () => open(i.id), onkeydown: (e) => { if (e.key === 'Enter') open(i.id); } },
         h('div', { class: 'min-w-0' },

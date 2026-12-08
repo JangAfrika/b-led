@@ -11,11 +11,18 @@ boot({ page: 'admin-dashboard', title: 'Admin console', any: ['system.health'] }
   let r;
   try { r = await call('admin.system.health'); } catch (e) { if (quiet !== true) mount(main, alertBox(errorText(e))); return; }
   const c = r.counts;
-  const quick = [['person-plus', 'Add a user', 'users.html'], ['pc-display', 'Who is signed in', 'sessions.html'], ['database-check', 'Back up now', 'backups.html'], ['shield-exclamation', 'Security log', 'security-logs.html']];
+  const can = (p) => me.permissions.includes(p);
+  const quick = [
+    can('monitor.view') ? ['broadcast', 'Live monitor: who is online and what they do', 'live-monitor.html'] : null,
+    can('purchases.create') ? ['file-earmark-arrow-up', 'Import a supply (delivery list in €, $ or D)', 'supplies.html'] : null,
+    can('supplies.receive') ? ['upc-scan', 'Receive a delivery (scan items)', 'supplies.html'] : null,
+    can('products.manage') ? ['lightbulb', 'Add or edit products', 'products.html'] : null,
+    can('suppliers.manage') ? ['building', 'Suppliers', 'suppliers.html'] : null,
+    ['person-plus', 'Add a user', 'users.html'], ['database-check', 'Back up now', 'backups.html'], ['shield-exclamation', 'Security log', 'security-logs.html']].filter(Boolean);
   const sec = r.recentSecurity.length ? h('ul', { class: 'list-unstyled small mb-0' }, r.recentSecurity.map(s => h('li', { class: 'mb-2 d-flex justify-content-between gap-2' },
     h('span', null, words(s.EventType), h('span', { class: 'text-muted' }, ` · ${s.Description || ''}`)), h('span', { class: 'text-muted text-nowrap' }, fmtDateTime(s.Timestamp))))) : h('p', { class: 'small text-muted mb-0' }, 'No events yet.');
   mount(main,
-    h('p', { class: 'text-muted' }, `Welcome, ${me.fullName}. This console covers users, access, sessions, backups and system health. Sales and financial data are not available to this role.`),
+    h('p', { class: 'text-muted' }, `Welcome, ${me.fullName}. You manage users and the system, record products, supplies and suppliers, and watch live activity. Sales figures and finance are not available to this role.`),
     h('div', { class: 'row g-3 mb-3' },
       h('div', { class: 'col-6 col-lg-3' }, stat('Active users', `${c.activeUsers} of ${c.users}`, { iconName: 'people', href: 'users.html' })),
       h('div', { class: 'col-6 col-lg-3' }, stat('Signed in now', String(c.activeSessions), { iconName: 'pc-display', href: 'sessions.html' })),
