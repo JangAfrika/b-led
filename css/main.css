@@ -405,3 +405,6 @@ a.ceo-tile:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(16, 
 .geo-banner { position: fixed; left: 50%; transform: translateX(-50%); bottom: 1rem; z-index: 1040; max-width: 560px; width: calc(100% - 2rem); }
 .fx-bar { background: var(--bs-body-bg); border: 1px solid var(--bs-border-color); border-radius: .6rem; padding: .5rem .8rem; }
 .fx-chip { background: rgba(30, 111, 255, .08); border-radius: 999px; padding: .15rem .6rem; }
+/* v1.10.2 switch camera */
+.scan-camera > .scan-switch { position: absolute; top: .5rem; left: .5rem; z-index: 2; }
+@media (min-width: 992px) { .scan-camera { max-width: 560px; } }
