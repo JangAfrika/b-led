@@ -5,7 +5,7 @@ import { money, parseMoney, moneyInputValue, num, fmtDateTime, METHOD_LABEL, deb
 import { can } from '../permissions.js';
 import { EMBEDDED } from '../config.js';
 import { receiptNode, printReceipt, invoiceNode, printInvoice } from '../../components/receipt.js';
-import { startCamera, cameraError, repeatGuard, beep } from '../../components/scanner.js';
+import { startCamera, cameraError, repeatGuard, beep, switchButton } from '../../components/scanner.js';
 import { onDataChange } from '../live.js';
 
 boot({ page: 'sales', title: 'Sell', any: ['sales.create', 'sales.view'] }, async (main, me) => {
@@ -112,12 +112,14 @@ function pos(me) {
       const [c] = await Promise.all([startCamera(video, onScan), codes ? null : loadCodes().catch(() => { codes = new Map(); })]);
       cam = c;
       lightBtn.hidden = !cam.torch;
+      if (cam.switchCamera && !camBox.querySelector('.scan-switch')) (camBox.querySelector('.pos-cam-tools') || camBox).appendChild(switchButton(cam, null));
       sayCam('Hold each item\'s barcode or QR code inside the box. Each item adds 1; show the next item to continue.');
       camBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     } catch (e) { camOff(); sayCam(cameraError(e), 'bad'); camBox.hidden = false; video.parentElement.hidden = true; camBox.querySelector('.pos-cam-done').hidden = true; }
   }
   function camOff() {
     if (cam) { try { cam.stop(); } catch { /* already stopped */ } cam = null; }
+    camBox.querySelectorAll('.scan-switch').forEach(b => b.remove());
     video.parentElement.hidden = false; camBox.hidden = true; camBox.querySelector('.pos-cam-done').hidden = false; camBtn.hidden = false; lightBtn.hidden = true;
   }
   camBtn.addEventListener('click', camOn);
