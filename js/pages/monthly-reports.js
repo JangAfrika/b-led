@@ -71,7 +71,7 @@ boot({ page: 'monthly-reports', title: 'Monthly reports', any: ['cash.operate', 
     });
     mount(work, card(`Report for ${monthName(period)}`, h('div', null,
       !r.complete ? alertBox(`This month is not over yet. Figures are up to ${fmtDate(r.to)}, and the closing stock is the stock right now.`, 'info') : null,
-      reportBody({ salesCount: r.sales.count, netSales: r.sales.netSales, mySalesCount: r.sales.mySalesCount, myNetSales: r.sales.myNetSales, grossProfit: r.profit.grossProfit, operatingExpenses: r.profit.operatingExpenses, operatingProfit: r.profit.operatingProfit, stockUnits: r.stock.units, stockValue: r.stock.value, outOfStock: r.stock.outOfStock, lowStock: r.stock.lowStock, lines: r.stock.lines, openingFrom: r.openingFrom }),
+      reportBody({ salesCount: r.sales.count, netSales: r.sales.netSales, mySalesCount: r.sales.mySalesCount, myNetSales: r.sales.myNetSales, grossProfit: r.profit ? r.profit.grossProfit : null, operatingExpenses: r.profit ? r.profit.operatingExpenses : null, operatingProfit: r.profit ? r.profit.operatingProfit : null, stockUnits: r.stock.units, stockValue: r.stock.value, outOfStock: r.stock.outOfStock, lowStock: r.stock.lowStock, lines: r.stock.lines, openingFrom: r.openingFrom }),
       h('label', { class: 'form-label mt-3', for: 'mrn' }, 'Your note ', h('span', { class: 'text-muted small' }, '(optional)')), note,
       h('div', { class: 'd-flex gap-2 mt-3 flex-wrap' }, send, h('button', { class: 'btn btn-outline-secondary', onclick: () => mount(work) }, 'Cancel'))), { cls: 'mb-3' }));
     work.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -128,10 +128,10 @@ function reportBody(r) {
     h('div', { class: 'row g-2 mb-3' },
       figure('Sales', num(r.salesCount)), figure('Net sales', money(r.netSales)),
       figure('Your sales', num(r.mySalesCount)), figure('Your net sales', money(r.myNetSales))),
-    h('h3', { class: 'h6' }, icon('graph-up-arrow', 'me-1'), 'Profit'),
-    h('div', { class: 'row g-2 mb-3' },
+    hasProfit(r) ? h('h3', { class: 'h6' }, icon('graph-up-arrow', 'me-1'), 'Profit') : null,
+    hasProfit(r) ? h('div', { class: 'row g-2 mb-3' },
       figure('Gross profit', money(r.grossProfit), 'Net sales minus cost of goods sold'), figure('Expenses', money(r.operatingExpenses)),
-      figure('Profit after expenses', money(r.operatingProfit))),
+      figure('Profit after expenses', money(r.operatingProfit))) : null,
     h('h3', { class: 'h6' }, icon('boxes', 'me-1'), 'Stock left at the end of the month'),
     h('div', { class: 'row g-2 mb-2' },
       figure('Units left', num(r.stockUnits)), r.stockValue !== null && r.stockValue !== undefined ? figure('Stock value at cost', money(r.stockValue)) : null,
@@ -147,6 +147,8 @@ function reportBody(r) {
         showValue ? h('td', { class: 'text-end tabular' }, money(l.closingValue)) : null))))) : alertBox('No products to show.', 'info'));
 }
 
+// Profit is shown whenever the server sends it (staff reports include it, JOBE v1.11.1).
+const hasProfit = (r) => r.grossProfit !== null && r.grossProfit !== undefined;
 const reportTitle = (r) => `Monthly report: ${monthName(r.period)}`;
 const reportDetails = (r) => [`Submitted by ${r.submittedBy} on ${fmtDateTime(r.submittedAt)}`, `Status: ${({ Submitted: 'Waiting for CEO', Returned: 'Sent back' })[r.status] || r.status}${r.reviewedBy ? ' by ' + r.reviewedBy : ''}`];
 
@@ -160,7 +162,7 @@ function printReport(r) {
 async function excelReport(r) {
   const showValue = r.lines.some(l => l.closingValue !== null && l.closingValue !== undefined);
   const figures = [['Sales', r.salesCount], ['Net sales (D)', r.netSales / 100], [`Sales by ${r.submittedBy}`, r.mySalesCount], [`Net sales by ${r.submittedBy} (D)`, r.myNetSales / 100],
-    ['Gross profit (D)', r.grossProfit / 100], ['Expenses (D)', r.operatingExpenses / 100], ['Profit after expenses (D)', r.operatingProfit / 100],
+    ...(hasProfit(r) ? [['Gross profit (D)', r.grossProfit / 100], ['Expenses (D)', r.operatingExpenses / 100], ['Profit after expenses (D)', r.operatingProfit / 100]] : []),
     ['Units left', r.stockUnits], r.stockValue !== null && r.stockValue !== undefined ? ['Stock value at cost (D)', r.stockValue / 100] : null, ['Products out of stock', r.outOfStock]].filter(Boolean);
   try {
     await downloadExcel(`B-LED monthly report ${r.period} ${r.submittedBy}.xlsx`, [

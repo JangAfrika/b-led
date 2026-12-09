@@ -1,9 +1,12 @@
 import { boot } from '../layout.js';
 import { h, icon, mount, card, tabs, dataTable, submit, modal, spinner, alertBox, errorText, badge, confirmDialog, emptyState } from '../ui.js';
 import { call } from '../api.js';
+import { can } from '../permissions.js';
 import { num, fmtDateTime } from '../utilities.js';
 
-boot({ page: 'stock-count', title: 'Stock count', any: ['stockcount.submit'] }, async (main, me) => {
+boot({ page: 'stock-count', title: 'Stock count', any: ['stockcount.submit', 'stockcount.view'] }, async (main, me) => {
+  // v1.11: sales staff only view past counts; counting is for the CEO and the System Administrator.
+  if (!can(me, 'stockcount.submit')) { mount(main, tabs([{ id: 'history', label: 'Past counts', icon: 'clock-history', render: () => historyTab() }])); return; }
   const locations = await call('locations.list', {});
   mount(main, tabs([
     { id: 'count', label: 'Count stock', icon: 'clipboard-check', render: () => countTab(locations) },

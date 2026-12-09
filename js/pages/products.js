@@ -49,8 +49,8 @@ function editProduct(ctx, p, table) {
     sec('Basics',
       field({ label: 'Product name', name: 'productName', required: true, value: p?.ProductName, col: 'col-md-8', max: 120 }),
       field({ label: 'Category', name: 'categoryId', type: 'select', required: true, value: p?.CategoryID, col: 'col-md-4', options: cats.map(c => ({ value: c.CategoryID, label: c.CategoryName })) }),
-      field({ label: 'SKU', name: 'sku', required: true, value: p?.SKU, col: 'col-md-4', help: 'Letters, numbers, dashes.', max: 40 }),
       barcodeField(p),
+      field({ label: 'SKU', name: 'sku', value: p?.SKU, col: 'col-md-4', help: 'Needed only if there is no barcode or QR code. Letters, numbers, dashes.', max: 40 }),
       field({ label: 'Unit', name: 'unit', value: p?.Unit || 'pcs', col: 'col-md-4', max: 20 })),
     sec('LED details',
       field({ label: 'Wattage', name: 'wattage', value: p?.Wattage, col: 'col-6 col-md-3', placeholder: '9W', max: 20 }),
@@ -76,6 +76,7 @@ function editProduct(ctx, p, table) {
     mount(err, null);
     const { values, ok } = readForm(f, { sellingPrice: { money: true } });
     if (!ok) return;
+    if (!String(values.sku || '').trim() && !String(values.barcode || '').trim()) { mount(err, alertBox('Scan or type the barcode / QR code, or enter an SKU. One of the two is required.', 'warning')); return; }
     if (!isNew) { values.productId = p.ProductID; values.version = p.Version; }
     const r = await submit(btn, isNew ? 'products.create' : 'products.update', values, { success: isNew ? 'Product registered.' : 'Product saved.', onError: e => mount(err, alertBox(errorText(e))) });
     if (r) { m.close(); (table || ctx.table)?.refresh(); }
