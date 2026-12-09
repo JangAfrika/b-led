@@ -16,7 +16,7 @@ export const NAV = [
   { group: 'Stock', items: [
     { page: 'inventory', label: 'Stock', icon: 'boxes', href: 'inventory.html', any: ['inventory.view'] },
     { page: 'products', label: 'Products', icon: 'lightbulb', href: 'products.html', any: ['products.view'] },
-    { page: 'stock-count', label: 'Stock count', icon: 'clipboard-check', href: 'stock-count.html', any: ['stockcount.submit'] },
+    { page: 'stock-count', label: 'Stock count', icon: 'clipboard-check', href: 'stock-count.html', any: ['stockcount.submit', 'stockcount.view'] },
   ] },
   { group: 'Buying', items: [
     { page: 'supplies', label: 'Supplies', icon: 'truck', href: 'supplies.html', any: ['purchases.view'] },
