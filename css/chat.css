@@ -83,6 +83,13 @@ body.chat-page { overflow: hidden; overscroll-behavior: none; }
 .voice-time { font-size: .74rem; opacity: .8; font-variant-numeric: tabular-nums; min-width: 2.4rem; text-align: right; }
 .voice-mic { font-size: .8rem; opacity: .7; }
 
+/* v1.12.2 read ticks on my messages: grey = sent, not read yet; blue = read (in a group: by everyone) */
+.ticks { margin-left: .3rem; font-size: 1.2rem; line-height: 0; vertical-align: -3px; -webkit-text-stroke: .6px currentColor; }
+.ticks.unread { color: #b9c6dc; }
+.ticks.read { color: #62f3ff; }
+.bubble.mine .bubble-time { opacity: 1; color: rgba(255, 255, 255, .8); }
+.info-read { color: var(--bled-blue); }
+
 /* reactions under a bubble */
 .msg-reacts { display: flex; flex-wrap: wrap; gap: .2rem; margin-top: -.35rem; position: relative; z-index: 1; padding: 0 .4rem; }
 .msg-react { border: 1px solid var(--bled-border); background: var(--bled-surface); color: var(--bled-text); border-radius: 999px; font-size: .78rem; line-height: 1.3; padding: .05rem .45rem; box-shadow: 0 1px 2px rgba(16, 36, 80, .08); }
