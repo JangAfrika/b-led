@@ -212,7 +212,8 @@ boot({ page: 'messages', title: 'Messages' }, async (main) => {
       if (m.body) bub.appendChild(h('div', { class: 'bubble-text' }, m.body));
     }
     const voice = sounds.some(f => f.kind === 'voice');
-    bub.appendChild(h('div', { class: 'bubble-time' }, voice && !m.deleted ? icon('mic-fill', 'voice-mic me-1') : null, fmtDateTime(m.sentAt).slice(-5), m.editedAt && !m.deleted ? ' · edited' : ''));
+    bub.appendChild(h('div', { class: 'bubble-time' }, voice && !m.deleted ? icon('mic-fill', 'voice-mic me-1') : null, fmtDateTime(m.sentAt).slice(-5), m.editedAt && !m.deleted ? ' · edited' : '',
+      m.status ? h('i', { class: 'bi bi-check2-all ticks ' + (m.status === 'read' ? 'read' : 'unread'), role: 'img', 'aria-label': m.status === 'read' ? 'Read' : 'Sent, not read yet', title: m.status === 'read' ? (thread.type === 'DIRECT' ? 'Read' : 'Read by everyone') : 'Sent, not read yet' }) : null));
     const bw = h('div', { class: 'bubble-wrap' + (m.mine ? ' mine' : '') }, bub);
     if (m.reactions && m.reactions.length && !m.deleted) {
       bw.appendChild(h('div', { class: 'msg-reacts' }, m.reactions.map(r => h('button', { type: 'button', class: 'msg-react' + (r.mine ? ' mine' : ''), title: r.people.join(', '), onclick: (e) => { e.stopPropagation(); whoReacted(m); } }, r.emoji + ' ' + r.count))));
@@ -314,6 +315,7 @@ boot({ page: 'messages', title: 'Messages' }, async (main) => {
       if (thread.type !== 'DIRECT' && !m.mine && m.senderId) items.push(item('person', 'Reply privately', () => replyPrivately(m)));
       items.push(item('forward', 'Forward', () => forward(m)));
       items.push(item('download', 'Save as', () => saveAs(m)));
+      if (m.mine) items.push(item('info-circle', 'Message info', () => messageInfo(m)));
       if (canChange(m)) items.push(item('pencil', 'Edit', () => startEdit(m)));
       if (m.mine) items.push(item('trash3', 'Delete for everyone', () => remove(m, 'everyone'), 'danger'));
     }
@@ -346,6 +348,21 @@ boot({ page: 'messages', title: 'Messages' }, async (main) => {
     const dlg = modal({ title: 'Reactions', body: list, footer: [
       mine ? h('button', { class: 'btn btn-outline-danger', onclick: () => { dlg.close(); react(fresh, mine.emoji); } }, `Take off my ${mine.emoji}`) : null,
       h('button', { class: 'btn btn-outline-secondary', 'data-bs-dismiss': 'modal' }, 'Close')] });
+  }
+
+  /** Who has read my message, and when; who has not read it yet. */
+  async function messageInfo(m) {
+    let r;
+    try { r = await call('messages.info', { messageId: m.id }); } catch (e) { toast(errorText(e), 'danger'); return; }
+    const when = (iso) => { if (!iso) return ''; const d = new Date(iso); return (d.toDateString() === new Date().toDateString() ? 'Today ' : fmtDate(iso) + ' ') + fmtDateTime(iso).slice(-5); };
+    const list = (rows, read) => rows.length ? h('ul', { class: 'react-who' }, rows.map(p => h('li', null, h('span', null, p.name), read && p.at ? h('span', { class: 'ms-auto small text-muted' }, when(p.at)) : null)))
+      : h('p', { class: 'small text-muted mb-2' }, read ? 'Nobody yet.' : 'Everyone has read it.');
+    const body = h('div', null,
+      h('div', { class: 'small text-muted border rounded p-2 mb-3 text-truncate' }, m.preview || m.body, h('span', { class: 'ms-2' }, '· sent ' + when(m.sentAt))),
+      r.type === 'ANNOUNCEMENT' ? h('p', { class: 'fw-semibold' }, `Read by ${r.read.length} of ${r.total}`) : null,
+      h('div', { class: 'small fw-semibold mb-1 info-read' }, icon('check2-all', 'me-1'), 'Read by'), list(r.read, true),
+      h('div', { class: 'small fw-semibold text-muted mt-3 mb-1' }, icon('check2-all', 'me-1'), 'Not read yet'), list(r.notRead, false));
+    modal({ title: 'Message info', body, footer: [h('button', { class: 'btn btn-outline-secondary', 'data-bs-dismiss': 'modal' }, 'Close')] });
   }
 
   async function saveAs(m) {
@@ -775,7 +792,21 @@ boot({ page: 'messages', title: 'Messages' }, async (main) => {
     const m = modal({ title: 'Manage group', body: h('div', null, err,
       h('label', { class: 'form-label', for: 'grn' }, 'Group name'), h('div', { class: 'input-group mb-3' }, name, rename),
       h('div', { class: 'form-label' }, 'People in the group'), members,
-      h('div', { class: 'form-label' }, 'Add people'), pick ? h('div', null, pick.node, add) : h('p', { class: 'text-muted small' }, 'Everyone is already in this group.')),
+      h('div', { class: 'form-label' }, 'Add people'), pick ? h('div', null, pick.node, add) : h('p', { class: 'text-muted small' }, 'Everyone is already in this group.'),
+      h('hr'), h('div', { class: 'form-label' }, 'Delete group'),
+      t.members.some(mb => !mb.isCreator)
+        ? h('p', { class: 'text-muted small mb-0' }, icon('info-circle', 'me-1'), 'To delete this group, remove everyone from it first.')
+        : h('button', { class: 'btn btn-outline-danger', onclick: async () => {
+          if (!await confirmDialog({ title: `Delete ${t.title}?`, body: 'The group and its messages will be gone from your inbox. This cannot be undone.', confirmText: 'Delete group', danger: true })) return;
+          try {
+            await call('groups.delete', { conversationId: t.id }, { requestId: uuid() });
+            m.close(); toast('Group deleted.');
+            leaveConversation(); current = null; wrap.classList.remove('show-thread');
+            try { history.replaceState(history.state, '', location.pathname); } catch { /* ignore */ }
+            mount(threadPane, h('div', { class: 'chat-empty' }, icon('chat-dots', 'fs-1 text-muted'), h('p', { class: 'text-muted mt-2' }, 'Choose a conversation, or start a new one.')));
+            loadInbox(true);
+          } catch (x) { mount(err, alertBox(errorText(x))); }
+        } }, icon('trash3', 'me-1'), 'Delete group')),
       footer: [h('button', { class: 'btn btn-outline-secondary', 'data-bs-dismiss': 'modal' }, 'Close')] });
     rename.addEventListener('click', async () => {
       if (!name.value.trim()) { mount(err, alertBox('The group needs a name.', 'warning')); return; }
