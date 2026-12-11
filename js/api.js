@@ -12,10 +12,11 @@ export const NETWORK_CODES = ['NETWORK', 'TIMEOUT', 'UNCONFIRMED'];
 export function getToken() { return session.get('bled.token'); }
 export function setToken(t) { if (t) session.set('bled.token', t); else session.del('bled.token'); }
 
+const timeouts = new WeakMap();   // v1.12: longer waits for file uploads and downloads
 async function transport(body) {
   if (!CONFIG.API_URL) throw new ApiError('NOT_CONFIGURED', 'Server is not connected. Check your network connection.');
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), CONFIG.REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), timeouts.get(body) || CONFIG.REQUEST_TIMEOUT_MS);
   try {
     const res = await fetch(CONFIG.API_URL, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, redirect: 'follow', signal: ctrl.signal, credentials: 'omit', cache: 'no-store' });
     if (!res.ok) throw new ApiError('NETWORK', 'The server could not be reached. Check your connection.');
@@ -33,9 +34,10 @@ export function setAuthLostHandler(fn) { onAuthLost = fn; }
  * Call an action. For a write, pass a stable requestId and reuse it if the user retries the same
  * submission: the server returns the original result instead of posting twice.
  */
-export async function call(action, data = {}, { requestId } = {}) {
+export async function call(action, data = {}, { requestId, timeoutMs } = {}) {
   const id = requestId || uuid();
   const body = { action, requestId: id, token: getToken(), data };
+  if (timeoutMs) timeouts.set(body, timeoutMs);
   let res;
   try {
     res = await transport(body);
