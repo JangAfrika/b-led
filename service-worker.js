@@ -1,6 +1,6 @@
 // Optional PWA worker: caches static UI assets only. API calls and financial data are never cached.
-const CACHE = 'bled-ui-v15';
-const ASSETS = ['css/main.css', 'css/responsive.css', 'css/print.css', 'vendor/bootstrap.min.css', 'vendor/bootstrap-icons.min.css', 'vendor/bootstrap.bundle.min.js', 'vendor/fonts/bootstrap-icons.woff2', 'assets/logo.svg', 'assets/favicon.svg', 'assets/bled-logo.jpg', 'assets/icon-192.png'];
+const CACHE = 'bled-ui-v16';
+const ASSETS = ['css/main.css', 'css/responsive.css', 'css/chat.css', 'css/print.css', 'vendor/bootstrap.min.css', 'vendor/bootstrap-icons.min.css', 'vendor/bootstrap.bundle.min.js', 'vendor/fonts/bootstrap-icons.woff2', 'assets/logo.svg', 'assets/favicon.svg', 'assets/bled-logo.jpg', 'assets/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
