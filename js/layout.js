@@ -5,7 +5,7 @@ import { navFor, canAny, homeFor, can } from './permissions.js';
 import { store } from './utilities.js';
 import { call } from './api.js';
 import { pushState, enablePush, disablePush, refreshPush, onForegroundPush, pushNotNow, pushDismissed } from './push.js';
-import { startLive, onDataChange, onMessageChange, setLivePage, onOnlineChange, ensureLocation, onLocationLost } from './live.js';
+import { startLive, onDataChange, onMessageChange, setLivePage, onOnlineChange, ensureLocation } from './live.js';
 
 const prefs = store('local');
 
@@ -16,8 +16,9 @@ export async function boot({ page, title, any }, render) {
   try { me = await requireAuth(); }
   catch (e) { mount(app, h('div', { class: 'container py-5' }, alertBox(errorText(e)), h('a', { class: 'btn btn-primary', href: 'index.html' }, 'Go to sign in'))); return; }
   if (any && !canAny(me, any)) { location.replace(homeFor(me)); return; }
-  // v1.9.1 (owner's rule): staff must share their location to use B-LED. The administrator who watches the monitor is not blocked.
-  if (!can(me, 'monitor.view')) await locationGate(app, me);
+  // v1.12.3 (owner's rule): location is no longer required. B-LED never asks for it and never blocks anyone;
+  // a device that already allows location for B-LED keeps showing it on the live monitor.
+  if (!can(me, 'monitor.view')) shareLocationIfAllowed();
   const main = h('main', { id: 'main', class: 'content', tabindex: '-1' });
   mount(app, shell(me, page, title, main));
   document.title = `${title} · B-LED`;
@@ -26,7 +27,6 @@ export async function boot({ page, title, any }, render) {
   refreshBadges(me);
   setLivePage(page, title);
   startLive();
-  if (!can(me, 'monitor.view')) onLocationLost(() => location.reload());
   if (can(me, 'monitor.view')) watchOnline(me);
   onDataChange(() => refreshBadges(me));
   refreshMessageBadge();
@@ -98,25 +98,12 @@ export function pageHeader(subtitle, ...actions) {
 
 /* ---------------------------------------------------------------- v1.9 live monitor helpers */
 
-/** Block the app until the browser gives the location. Only a refusal blocks; a device that cannot find its position is let in. */
-async function locationGate(app, me) {
-  for (;;) {
-    mount(app, spinner('Location is required to use B-LED. Press Allow.'));
-    const r = await ensureLocation();
-    if (r !== 'denied') return;
-    await new Promise((resolve) => {
-      const again = h('button', { class: 'btn btn-primary', onclick: resolve }, icon('geo-alt', 'me-1'), 'Try again');
-      mount(app, h('div', { class: 'container py-5', style: { maxWidth: '560px' } }, h('div', { class: 'card shadow-sm' }, h('div', { class: 'card-body p-4 text-center' },
-        h('img', { src: 'assets/bled-logo.jpg', alt: 'Barcelona LED', style: { maxWidth: '120px' }, class: 'mb-3' }),
-        h('h1', { class: 'h5' }, 'Location is required to use B-LED'),
-        h('p', { class: 'text-muted' }, 'Location is blocked for this site. Allow it, then press Try again.'),
-        h('ul', { class: 'text-start small text-muted' },
-          h('li', null, h('strong', null, 'Phone (Chrome): '), 'tap the icon left of the web address → Permissions → Location → Allow.'),
-          h('li', null, h('strong', null, 'iPhone (Safari): '), 'Settings → Privacy & Security → Location Services → Safari Websites → While Using; then tap "aA" in the address bar → Website Settings → Location → Allow.'),
-          h('li', null, h('strong', null, 'Computer: '), 'click the padlock left of the web address → Location → Allow.')),
-        h('div', { class: 'd-flex gap-2 justify-content-center' }, again, h('button', { class: 'btn btn-outline-secondary', onclick: logout }, 'Sign out'))))));
-    });
-  }
+/** Shares the position only if this browser already allows location for B-LED. Never shows a prompt. */
+async function shareLocationIfAllowed() {
+  try {
+    const st = navigator.permissions && await navigator.permissions.query({ name: 'geolocation' });
+    if (st && st.state === 'granted') ensureLocation();
+  } catch { /* no Permissions API: do not ask */ }
 }
 
 let onlineSeen = null;

@@ -59,23 +59,24 @@ function onClick(e) {
  * Ask the browser for the position. Resolves 'granted', 'denied' (the person or the browser refused) or 'unavailable'
  * (no location on this device right now). The browser shows its own Allow / Block prompt the first time.
  */
+let geoAllowed = false; // v1.12.3: read the position only on devices that already allow it; never prompt
 export async function ensureLocation() {
   // Already allowed on this device: open at once and read the position in the background. Already blocked: refuse at once.
   try {
     const st = navigator.permissions && await navigator.permissions.query({ name: 'geolocation' });
-    if (st && st.state === 'granted') { lastGeoAt = 0; readGeo(); st.onchange = () => { if (st.state !== 'granted') geoListeners.forEach(fn => fn()); }; return 'granted'; }
+    if (st && st.state === 'granted') { geoAllowed = true; lastGeoAt = 0; readGeo(); st.onchange = () => { if (st.state !== 'granted') geoListeners.forEach(fn => fn()); }; return 'granted'; }
     if (st && st.state === 'denied') { geoStatus = 'denied'; return 'denied'; }
   } catch { /* no Permissions API: ask below */ }
   return new Promise((resolve) => {
     if (!navigator.geolocation) { geoStatus = 'unavailable'; resolve('unavailable'); return; }
     navigator.geolocation.getCurrentPosition(
-      (pos) => { geo = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy, at: Date.now() }; geoSent = false; geoStatus = 'shared'; lastGeoAt = Date.now(); resolve('granted'); },
+      (pos) => { geo = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy, at: Date.now() }; geoSent = false; geoStatus = 'shared'; geoAllowed = true; lastGeoAt = Date.now(); resolve('granted'); },
       (err) => { geoStatus = err && err.code === 1 ? 'denied' : 'unavailable'; resolve(geoStatus); },
       { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 });
   });
 }
 function readGeo() {
-  if (!navigator.geolocation || geoStatus === 'denied' || Date.now() - lastGeoAt < GEO_EVERY_MS) return;
+  if (!geoAllowed || !navigator.geolocation || geoStatus === 'denied' || Date.now() - lastGeoAt < GEO_EVERY_MS) return;
   lastGeoAt = Date.now();
   navigator.geolocation.getCurrentPosition(
     (pos) => { geo = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy, at: Date.now() }; geoSent = false; geoStatus = 'shared'; },
